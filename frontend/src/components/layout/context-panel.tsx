@@ -1,10 +1,13 @@
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { ModelPicker } from "@/features/chat/model-picker";
 import { IngredientAvatar } from "@/features/workspace/ingredient-avatar";
+import type { ChatModelList } from "@/lib/chat-api";
 import type { Ingredient, Profile } from "@/lib/types";
 
-type Props = { profile: Profile; selected: Ingredient[]; openSelector: () => void; createReport: () => void; busy: boolean };
+type ReportModelChoice = { list: ChatModelList | null; value: string | null; onChange: (model: string) => void };
+type Props = { profile: Profile; selected: Ingredient[]; openSelector: () => void; createReport: () => void; busy: boolean; reportModel?: ReportModelChoice };
 
 function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
@@ -20,7 +23,7 @@ function EditButton({ label, onClick }: { label: string; onClick: () => void }) 
 }
 
 /** Chosen ingredients and notes the AI is using. */
-export function ContextPanelBody({ profile, selected, openSelector, createReport, busy }: Props) {
+export function ContextPanelBody({ profile, selected, openSelector, createReport, busy, reportModel }: Props) {
   return (
     <div className="space-y-3">
       <Section title={`Nguyên liệu đã chọn (${selected.length})`} action={<EditButton label="Chỉnh sửa nguyên liệu" onClick={openSelector} />}>
@@ -34,6 +37,20 @@ export function ContextPanelBody({ profile, selected, openSelector, createReport
             : <Button size="sm" className="w-full" onClick={openSelector}>Mở danh mục nguyên liệu</Button>}
         </div>
       </Section>
+      {reportModel?.list && reportModel.value && (
+        <Section title="Model tạo công thức">
+          <ModelPicker
+            models={reportModel.list.models}
+            value={reportModel.value}
+            onChange={reportModel.onChange}
+            disabled={busy}
+            aiEnabled={reportModel.list.enabled}
+            placement="down"
+            fullWidth
+            inactiveMessage="Máy chủ đang chạy chế độ mô phỏng (mock). Lựa chọn sẽ áp dụng khi bật chế độ AI cho báo cáo."
+          />
+        </Section>
+      )}
       <Section title="Lưu ý khác">
         <ul className="flex flex-wrap gap-1.5">
           {profile.allergies.map((item) => <li key={item} className="rounded-lg border border-coral-line bg-card px-2 py-1 text-sm text-coral-strong">Dị ứng: {item}</li>)}
