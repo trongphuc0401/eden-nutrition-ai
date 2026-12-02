@@ -1,5 +1,49 @@
-# Render Blueprint for the FastAPI backend + Postgres (pgvector).
+# Render Blueprint for the FastAPI backend + report worker + Postgres (pgvector).
 # The Next.js frontend is deployed separately on Vercel (root directory: frontend).
+#
+# Web instances only queue report jobs (REPORT_WORKER_MODE=external); the worker claims them from Postgres
+# with FOR UPDATE SKIP LOCKED, so deploys of the web service never interrupt a running report and the web
+# service can scale to several instances. Rate limits are counted in Postgres (rate_limit_hits) and PDFs live
+# in a private Supabase Storage bucket, so no state stays on one instance.
+envVarGroups:
+  - name: fresh-citrus-shared
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: REPORT_RECIPE_MODE
+        value: zai
+      - key: REPORT_JOB_PERSISTENCE_ENABLED
+        value: "true"
+      - key: REPORT_WORKER_MODE
+        value: external
+      - key: REPORT_RATE_LIMIT_PER_HOUR
+        value: "10"
+      - key: CHAT_RATE_LIMIT_PER_MINUTE
+        value: "8"
+      - key: CHAT_RATE_LIMIT_PER_DAY
+        value: "200"
+      - key: LOGIN_MAX_FAILURES
+        value: "5"
+      - key: LOGIN_LOCKOUT_SECONDS
+        value: "900"
+      - key: RATE_LIMIT_BACKEND
+        value: db
+      - key: PDF_STORAGE
+        value: supabase
+      - key: SUPABASE_STORAGE_BUCKET
+        value: report-pdfs
+      # Single source of truth for the Z.AI model (chat, report and the legacy LLM path all follow it).
+      - key: ZAI_MODEL
+        value: glm-4.7-flash
+      - key: LLM_PROVIDER
+        value: zai
+      - key: EMBEDDING_PROVIDER
+        value: gemini
+      - key: EMBEDDING_MODEL
+        value: gemini-embedding-2
+      - key: EMBEDDING_BASE_URL
+        value: https://generativelanguage.googleapis.com/v1beta
+
 services:
   - type: web
     name: fresh-citrus-api
@@ -7,49 +51,34 @@ services:
     rootDir: backend
     dockerfilePath: ./Dockerfile
     region: singapore
-    # Persistent disk and pre-deploy commands need a paid instance type.
-    plan: starter
+    # standard = 2 GB RAM; starter (512 MB) is tight once PDFs and LangGraph run in the same process.
+    plan: standard
     healthCheckPath: /health
     preDeployCommand: python scripts/migrate.py
-    disk:
-      name: report-pdfs
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
+      - fromGroup: fresh-citrus-shared
       - key: DATABASE_URL
         fromDatabase:
           name: fresh-citrus-db
           property: connectionString
-      - key: APP_ENV
-        value: production
-      - key: PDF_OUTPUT_DIR
-        value: /var/data/pdf
-      - key: REPORT_RECIPE_MODE
-        value: zai
-      - key: REPORT_JOB_PERSISTENCE_ENABLED
-        value: "true"
-      - key: REPORT_RATE_LIMIT_PER_HOUR
-        value: "10"
       - key: SESSION_SECRET
         generateValue: true
-      - key: ZAI_MODEL
-        value: glm-4.7-flash
-      - key: LLM_PROVIDER
-        value: zai
-      - key: LLM_MODEL
-        value: glm-4.7-flash
-      - key: EMBEDDING_PROVIDER
-        value: gemini
-      - key: EMBEDDING_MODEL
-        value: gemini-embedding-2
-      - key: EMBEDDING_BASE_URL
-        value: https://generativelanguage.googleapis.com/v1beta
       # Secrets and deployment URLs: set in the Render dashboard.
       - key: ZAI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
         sync: false
       - key: LLM_API_KEY
         sync: false
       - key: EMBEDDING_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: LANGFUSE_PUBLIC_KEY
+        sync: false
+      - key: LANGFUSE_SECRET_KEY
         sync: false
       - key: GOOGLE_CLIENT_ID
         sync: false
@@ -64,8 +93,47 @@ services:
       - key: CORS_ALLOW_ORIGINS
         sync: false
 
+  - type: worker
+    name: fresh-citrus-report-worker
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerCommand: python -m app.worker
+    region: singapore
+    plan: starter
+    envVars:
+      - fromGroup: fresh-citrus-shared
+      - key: DATABASE_URL
+        fromDatabase:
+          name: fresh-citrus-db
+          property: connectionString
+      # validate_production() also runs in the worker; it never reads the session cookie.
+      - key: SESSION_SECRET
+        fromService:
+          type: web
+          name: fresh-citrus-api
+          envVarKey: SESSION_SECRET
+      - key: ZAI_API_KEY
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: LANGFUSE_PUBLIC_KEY
+        sync: false
+      - key: LANGFUSE_SECRET_KEY
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false
+
 databases:
   - name: fresh-citrus-db
     region: singapore
-    plan: basic-256mb
+    # basic-1gb: more RAM than basic-256mb; paid Render Postgres plans include automatic daily backups
+    # and point-in-time recovery.
+    plan: basic-1gb
     postgresMajorVersion: "16"

@@ -96,6 +96,28 @@ def catalog_ingredients() -> list[dict[str, Any]]:
     return sorted(items.values(), key=lambda it: (it.get("category") != "fruit", it["name"]))
 
 
+def allergen_tags(item: dict[str, Any], profile: dict[str, Any] | None = None) -> list[str]:
+    """Allergy badges for an ingredient row.
+
+    A badge is shown when it matters to this user (the profile lists that allergy), or when an expert verified
+    the link. Name-keyword links that nobody reviewed ('auto') used to tag every banana with "latex-fruit
+    syndrome" and plant milks with "sữa bò" for everyone; those stay in the safety checks but are not shown.
+    """
+    codes = [code for code in item.get("condition_codes", []) if code in CONDITIONS]
+    if not codes:
+        return []
+    unverified = set(item.get("unverified_condition_codes") or [])
+    allergies = (profile or {}).get("allergies") or []
+    mine = set(match_condition_codes(allergies, "")) if allergies else set()
+    # the JSON fallback has no health_conditions table: also match the built-in catalog keywords
+    terms = [f"-{slugify(str(term))}-" for term in allergies if str(term).strip()]
+    for code in codes:
+        keywords = [slugify(word) for word in CONDITIONS[code][2]]
+        if any(f"-{word}-" in term for word in keywords if word for term in terms):
+            mine.add(code)
+    return [CONDITIONS[code][1] for code in codes if code in mine or code not in unverified]
+
+
 def ingredient_facts(item: dict[str, Any], profile: dict[str, Any] | None = None) -> dict[str, Any]:
     scope = region_scope((profile or {}).get("hometown"))
     months = months_for(item, scope)
@@ -111,7 +133,7 @@ def ingredient_facts(item: dict[str, Any], profile: dict[str, Any] | None = None
         "season_months": months,
         "in_season_now": (month in months) if months else None,
         "region": REGION_LABELS.get(scope or "", None),
-        "allergens": [CONDITIONS[code][1] for code in item.get("condition_codes", []) if code in CONDITIONS],
+        "allergens": allergen_tags(item, profile),
         "source": item.get("source_label") or "Chưa có nguồn",
         "source_verified": bool(item.get("source_verified")),
         "confidence": item.get("confidence", "unknown"),

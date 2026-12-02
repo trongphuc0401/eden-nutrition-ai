@@ -13,11 +13,20 @@ from app.services.auth_service import (
     AuthError,
     authenticate_user,
     change_user_password,
+    delete_user_account,
+    get_privacy_consent,
+    record_privacy_consent,
     get_user_profile,
     register_user,
     update_user_account,
     upsert_google_user,
     upsert_user_profile,
+)
+from app.services.rate_limit_service import (
+    RateLimitExceeded,
+    login_account_limit,
+    login_ip_limit,
+    rate_limiter,
 )
 
 
@@ -129,6 +138,28 @@ def require_user(request: Request) -> dict[str, Any]:
     return user
 
 
+CONSENT_SESSION_KEY = "privacy_consent_version"
+
+
+def require_consent(request: Request, user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+    """Health-data endpoints (profile, chat, reports) need current, explicit consent (Nghị định 13/2023/NĐ-CP).
+
+    The accepted version is cached in the signed session cookie, so the database is read once per session.
+    """
+    if not settings.privacy_consent_required or user["id"] == LOCAL_DEV_USER["id"]:
+        return user
+    if request.session.get(CONSENT_SESSION_KEY) == settings.privacy_policy_version:
+        return user
+    stored = get_privacy_consent(user["id"])
+    if stored and stored.get("version") == settings.privacy_policy_version:
+        request.session[CONSENT_SESSION_KEY] = stored["version"]
+        return user
+    raise HTTPException(
+        status_code=status.HTTP_428_PRECONDITION_REQUIRED,
+        detail={"code": "consent_required", "message": "Vui lòng đọc và đồng ý chính sách quyền riêng tư trước khi dùng dữ liệu sức khỏe."},
+    )
+
+
 @router.get("/configuration")
 def auth_configuration() -> dict[str, bool | str]:
     """Expose only public readiness, never OAuth secrets."""
@@ -156,12 +187,47 @@ def register(payload: RegisterRequest, request: Request) -> dict[str, Any]:
     return {"user": user}
 
 
+def client_ip(request: Request) -> str:
+    """The caller's address. Behind Vercel/Render the proxy puts the client first in X-Forwarded-For.
+
+    The header can be forged, so the per-IP limit is only a second line; the per-account limit is the real lock.
+    """
+    forwarded = request.headers.get("x-forwarded-for", "")
+    first = forwarded.split(",")[0].strip() if forwarded else ""
+    return first or (request.client.host if request.client else "unknown")
+
+
+def _too_many_attempts(error: RateLimitExceeded) -> HTTPException:
+    minutes = max(1, round(error.retry_after / 60))
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail={
+            "code": "too_many_attempts",
+            "message": f"Bạn đã nhập sai quá nhiều lần. Vui lòng thử lại sau khoảng {minutes} phút.",
+            "retry_after": error.retry_after,
+        },
+        headers={"Retry-After": str(error.retry_after)},
+    )
+
+
 @router.post("/login")
 def login(payload: LoginRequest, request: Request) -> dict[str, Any]:
+    account_key = payload.account.strip().lower()[:255]
+    ip_key = client_ip(request)
+    try:
+        rate_limiter.check(login_account_limit(), account_key)
+        rate_limiter.check(login_ip_limit(), ip_key)
+    except RateLimitExceeded as error:
+        raise _too_many_attempts(error) from error
     try:
         user = authenticate_user(account=payload.account, password=payload.password)
     except AuthError as error:
+        if error.code == "invalid_credentials":
+            # only wrong passwords count; a database outage must not lock people out
+            rate_limiter.hit(login_account_limit(), account_key)
+            rate_limiter.hit(login_ip_limit(), ip_key)
         raise _raise_auth_http(error) from error
+    rate_limiter.reset(login_account_limit(), account_key)
     _set_session_user(request, user)
     return {"user": user}
 
@@ -252,12 +318,77 @@ def get_profile(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
 @router.put("/profile")
 def save_profile(
     payload: UserProfilePayload,
-    user: dict[str, Any] = Depends(require_user),
+    user: dict[str, Any] = Depends(require_consent),
 ) -> dict[str, Any]:
     try:
         return upsert_user_profile(user_id=user["id"], data=payload.model_dump())
     except AuthError as error:
         raise _raise_auth_http(error) from error
+
+
+class ConsentRequest(BaseModel):
+    version: str = Field(min_length=1, max_length=32)
+    accepted: bool
+
+
+@router.get("/privacy-consent")
+def privacy_consent(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+    stored = get_privacy_consent(user["id"]) if user["id"] != LOCAL_DEV_USER["id"] else None
+    return {
+        "required_version": settings.privacy_policy_version,
+        "consent": stored,
+        "up_to_date": bool(stored and stored.get("version") == settings.privacy_policy_version),
+    }
+
+
+@router.post("/privacy-consent")
+def give_privacy_consent(payload: ConsentRequest, request: Request, user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+    if not payload.accepted:
+        raise HTTPException(status_code=422, detail={"code": "consent_required", "message": "Cần đồng ý để xử lý dữ liệu sức khỏe."})
+    if payload.version != settings.privacy_policy_version:
+        raise HTTPException(status_code=409, detail={"code": "policy_changed", "message": "Chính sách đã được cập nhật, vui lòng đọc lại."})
+    if user["id"] == LOCAL_DEV_USER["id"]:
+        return {"version": payload.version, "consented_at": None, "up_to_date": True}
+    try:
+        result = {**record_privacy_consent(user_id=user["id"], version=payload.version), "up_to_date": True}
+    except AuthError as error:
+        raise _raise_auth_http(error) from error
+    request.session[CONSENT_SESSION_KEY] = payload.version
+    return result
+
+
+class DeleteAccountRequest(BaseModel):
+    confirm: str = Field(min_length=1, max_length=32)
+    password: str | None = Field(default=None, max_length=128)
+
+
+@router.delete("/me")
+def delete_me(payload: DeleteAccountRequest, request: Request, user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
+    """Delete the account, profile, chats, reports and PDFs. Cannot be undone."""
+    if payload.confirm.strip().upper() != "XOA":
+        raise HTTPException(status_code=422, detail={"code": "confirmation_required", "message": "Nhập XOA để xác nhận xóa tài khoản."})
+    if user["id"] == LOCAL_DEV_USER["id"]:
+        raise HTTPException(status_code=400, detail={"code": "local_dev_user", "message": "Tài khoản phát triển cục bộ không thể xóa."})
+    if user.get("has_password"):
+        account = user.get("username") or user.get("email") or ""
+        try:
+            authenticate_user(account=account, password=payload.password or "")
+        except AuthError as error:
+            raise HTTPException(status_code=403, detail={"code": "wrong_password", "message": "Mật khẩu không đúng."}) from error
+    try:
+        counts = delete_user_account(user["id"])
+    except AuthError as error:
+        raise _raise_auth_http(error) from error
+    from app.services.chat.store import chat_store
+    from app.services.pdf_storage import pdf_storage
+    from app.services.report_job_service import report_job_service
+
+    report_job_service.forget_owner(user["id"])
+    chat_store.forget_owner(user["id"])
+    for key in counts.pop("pdf_keys", []):
+        pdf_storage.delete(key)
+    request.session.clear()
+    return {"deleted": True, "counts": counts}
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT, response_class=Response)

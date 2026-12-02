@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type KeyboardEvent } from "react";
+import { MEDICAL_DISCLAIMER } from "@/features/privacy/privacy-policy";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { ModelPicker } from "@/features/chat/model-picker";
@@ -37,6 +38,7 @@ export function PromptBox({ onSubmit, busy, onStop, showSuggestions, model }: { 
           <ModelPicker models={model.list.models} value={model.value} onChange={model.onChange} disabled={busy} aiEnabled={model.list.enabled} />
         )}
       </div>
+      <p className="mt-2 text-xs leading-5 text-muted">{MEDICAL_DISCLAIMER}</p>
     </section>
   );
 }

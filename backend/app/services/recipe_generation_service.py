@@ -4,9 +4,7 @@ import json
 import math
 import re
 import time
-import urllib.request
 from datetime import datetime
-from urllib.error import HTTPError, URLError
 from typing import Any
 
 from pydantic import ValidationError
@@ -14,6 +12,7 @@ from pydantic import ValidationError
 from app.config import settings
 from app.schemas.report_schema import RecipeProposal
 from app.services.chat.models import FREE_CHAT_MODELS, MODELS_BY_ID, default_report_model, get_model_spec
+from app.services.llm_http import LLMHTTPError, post_chat_completion
 from app.services.llm_provider_utils import build_chat_completion_payload, provider_connection
 from app.services.personalization_service import describe, energy_plan, months_for, region_scope
 from app.services.report_calculation_service import default_amount, ml_supported
@@ -199,8 +198,8 @@ def _models_to_try(preferred_model: str | None = None) -> list[str]:
 
 
 def _describe_error(error: Exception | None) -> str:
-    if isinstance(error, HTTPError):
-        return f"HTTP {error.code}"
+    if isinstance(error, LLMHTTPError):
+        return f"HTTP {error.status_code}" if error.status_code else str(error)
     return type(error).__name__ if error else "unknown"
 
 
@@ -224,33 +223,29 @@ def _post_json_completion(provider: str, models: list[str], prompt: str, deadlin
             temperature=0.2,
             response_format={"type": "json_object"},
         )
-        request = urllib.request.Request(
-            f"{base_url}/chat/completions",
-            data=json.dumps(payload).encode("utf-8"),
-            method="POST",
-            headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
-        )
         for attempt in range(settings.report_model_max_retries + 1):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise RecipeGenerationError("Report đã vượt giới hạn xử lý chủ động 180 giây.")
             try:
-                with urllib.request.urlopen(request, timeout=min(settings.report_model_timeout_seconds, remaining)) as response:
-                    body = json.loads(response.read().decode("utf-8"))
+                body = post_chat_completion(
+                    base_url=base_url, api_key=api_key, payload=payload, provider=provider, purpose="report_recipe",
+                    timeout=min(settings.report_model_timeout_seconds, remaining),
+                )
                 content = body["choices"][0]["message"]["content"]
                 return _read_json(content), body.get("usage") or {}, model
-            except HTTPError as error:
+            except LLMHTTPError as error:
                 last_error = error
                 # 429 rate limit / 503 overloaded: move on to the next fallback model if any
-                if error.code in (429, 503):
+                if error.status_code in (429, 503):
                     break
                 if attempt < settings.report_model_max_retries:
                     time.sleep(0.25)
-            except (URLError, TimeoutError, OSError, KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as error:
+            except (KeyError, IndexError, TypeError, ValueError, json.JSONDecodeError) as error:
                 last_error = error
                 if attempt < settings.report_model_max_retries:
                     time.sleep(0.25)
-    if isinstance(last_error, HTTPError) and last_error.code == 429:
+    if isinstance(last_error, LLMHTTPError) and last_error.status_code == 429:
         raise RecipeGenerationError(f"{provider_label} đang giới hạn lượt gọi (HTTP 429). Vui lòng thử lại sau ít phút.") from last_error
     raise RecipeGenerationError(f"{provider_label} không trả về đề xuất hợp lệ: {_describe_error(last_error)}") from last_error
 
@@ -307,6 +302,66 @@ def _sync_suggestions(proposal: RecipeProposal, selected_ids: set[str]) -> Recip
     return proposal.model_copy(update={"suggested_ingredient_ids": list(dict.fromkeys(extra))})
 
 
+MAX_ML = 600
+MAX_G = 400
+GENERIC_STEPS = [
+    "Rửa sạch nguyên liệu tươi và loại bỏ phần không ăn được.",
+    "Cân từng nguyên liệu theo bảng định lượng của công thức.",
+    "Cho nguyên liệu lỏng vào máy xay trước, sau đó thêm các nguyên liệu còn lại.",
+    "Xay đến khi mịn, chia khẩu phần và dùng ngay.",
+]
+STEP_AMOUNT = re.compile(r"\s*\(?\b\d+(?:[.,]\d+)?\s*(?:[-–]\s*\d+(?:[.,]\d+)?\s*)?(?:g|gr|gram|gam|ml|kg|l)\b\)?", re.IGNORECASE)
+# errors the code can fix itself; anything else is sent back to the model
+_STEP_ERRORS = ("hướng dẫn",)
+
+
+def _repair_mechanical(
+    proposal: RecipeProposal,
+    profile: dict[str, Any],
+    selected_ids: set[str],
+    allow_suggestions: bool,
+) -> RecipeProposal:
+    """Fix what does not need the model: units, limits, duplicates, unknown/blocked IDs, amounts in steps.
+
+    Small free models (GLM Flash) often get the recipe right but trip on bookkeeping; asking them again
+    rarely helps and used to exhaust every repair round. Removing an ingredient is always safe (it can only
+    make the recipe stricter); the user still confirms every suggested one.
+    """
+    canonical = {item["ingredient_id"]: item for item in load_ingredient_index().values()}
+    blocked = blocked_ingredient_ids(profile)
+    merged: dict[str, Any] = {}
+    extras = 0
+    for item in proposal.ingredients:
+        ingredient_id = item.ingredient_id
+        if ingredient_id not in canonical or ingredient_id in blocked:
+            continue
+        is_extra = ingredient_id not in selected_ids
+        if is_extra and ingredient_id not in merged:
+            if not allow_suggestions or extras >= MAX_SUGGESTED_INGREDIENTS:
+                continue
+            extras += 1
+        unit = item.unit
+        if unit == "ml" and not ml_supported(canonical[ingredient_id]):
+            unit = "g"  # no sourced density: weigh it instead (liquids here are ~1 g/ml)
+        amount = item.amount if math.isfinite(item.amount) else 0
+        if ingredient_id in merged:
+            previous = merged[ingredient_id]
+            amount += previous.amount if previous.unit == unit else 0
+        amount = min(amount, MAX_ML if unit == "ml" else MAX_G)
+        if amount <= 0:
+            continue
+        merged[ingredient_id] = item.model_copy(update={"unit": unit, "amount": round(amount, 1)})
+    if not merged:
+        return proposal  # nothing usable left: let the validator report it and ask the model again
+    steps = [STEP_AMOUNT.sub("", step).strip() or step for step in proposal.steps]
+    repaired = proposal.model_copy(update={"ingredients": list(merged.values()), "steps": steps})
+    return _sync_suggestions(repaired, selected_ids)
+
+
+def _with_generic_steps(proposal: RecipeProposal) -> RecipeProposal:
+    return proposal.model_copy(update={"steps": list(GENERIC_STEPS)})
+
+
 def validate_proposal(
     proposal: RecipeProposal,
     profile: dict[str, Any],
@@ -344,10 +399,14 @@ def validate_proposal(
     if set(proposal.suggested_ingredient_ids).intersection(blocked):
         errors.append("đề nghị bổ sung chứa nguyên liệu bị chặn")
     step_text = "-" + slugify(" ".join(proposal.steps)) + "-"
+    recipe_names = [slugify(canonical[i]["name"]) for i in ids if i in canonical]
     for ingredient_id, item in canonical.items():
         if ingredient_id in ids:
             continue
         name_slug = slugify(item["name"])
+        # "chuối" in a step is fine when the recipe has "Chuối tiêu": the short name is part of a recipe name
+        if any(f"-{name_slug}-" in f"-{recipe_name}-" for recipe_name in recipe_names):
+            continue
         if len(name_slug) >= 3 and f"-{name_slug}-" in step_text:
             errors.append(f"hướng dẫn nhắc nguyên liệu ngoài công thức: {ingredient_id}")
     if re.search(r"\b\d+(?:[.,]\d+)?\s*(?:g|gram|ml)\b", " ".join(proposal.steps), flags=re.IGNORECASE):
@@ -382,6 +441,8 @@ def generate_recipe_proposal(
 
     feedback: list[str] | None = None
     usage: dict[str, Any] = {}
+    selected_ids = {item["ingredient_id"] for item in selected}
+    last_valid_shape: RecipeProposal | None = None
     deadline = time.monotonic() + settings.report_job_active_timeout_seconds
     for repair_count in range(settings.report_recipe_max_repairs + 1):
         prompt_text = _prompt(profile, selected, servings, user_prompt, allow_suggestions, rejected_ids, feedback)
@@ -401,14 +462,71 @@ def generate_recipe_proposal(
             }
         )
         try:
-            proposal = RecipeProposal.model_validate(payload)
+            proposal = RecipeProposal.model_validate(_coerce_shape(payload))
         except ValidationError as error:
-            feedback = [item["msg"] for item in error.errors()[:8]]
+            feedback = [f"{'.'.join(str(p) for p in item['loc'])}: {item['msg']}" for item in error.errors()[:8]]
             continue
-        selected_ids = {item["ingredient_id"] for item in selected}
-        proposal = _sync_suggestions(proposal, selected_ids)
+        proposal = _repair_mechanical(_sync_suggestions(proposal, selected_ids), profile, selected_ids, allow_suggestions)
         feedback = validate_proposal(proposal, profile, selected_ids, allow_suggestions)
         if not feedback:
-            return _clean_ai_text(proposal), {"mode": provider, "usage": usage, "repairs": repair_count}
+            return _clean_ai_text(proposal), {"mode": provider, "usage": usage, "repairs": repair_count,
+                                              "requested_model": target_model, "fallback_model": used_model != target_model}
+        if all(error.startswith(_STEP_ERRORS) for error in feedback):
+            # the ingredient list passed every check; only the free-text steps did not -> use neutral steps
+            proposal = _with_generic_steps(proposal)
+            if not validate_proposal(proposal, profile, selected_ids, allow_suggestions):
+                return _clean_ai_text(proposal), {"mode": provider, "usage": usage, "repairs": repair_count, "generic_steps": True}
+        last_valid_shape = proposal
     provider_label = "OpenAI" if provider == "openai" else "Z.AI"
-    raise RecipeGenerationError(f"{provider_label} không tạo được đề xuất qua bộ kiểm tra sau số lần sửa cho phép.")
+    detail = "; ".join((feedback or [])[:3])
+    if last_valid_shape is None:
+        detail = detail or "không trả về JSON đúng cấu trúc"
+    raise RecipeGenerationError(
+        f"{provider_label} không tạo được đề xuất qua bộ kiểm tra sau số lần sửa cho phép"
+        + (f" ({detail})." if detail else ".")
+    )
+
+
+def _coerce_shape(payload: dict[str, Any]) -> dict[str, Any]:
+    """Tolerate the shape slips small models make: string amounts, too many steps, long text, null lists."""
+    data = dict(payload)
+    for key in ("suggested_ingredient_ids", "omitted_selected", "clarification_needed"):
+        if data.get(key) is None:
+            data[key] = []
+    if isinstance(data.get("steps"), list):
+        steps = [str(step).strip() for step in data["steps"] if str(step).strip()]
+        if len(steps) > 6:
+            steps = [*steps[:5], " ".join(steps[5:])]
+        if 0 < len(steps) < 3:
+            steps = [*steps, *GENERIC_STEPS[len(steps) + 1:]][:4]
+        data["steps"] = steps
+    ingredients = []
+    for item in data.get("ingredients") or []:
+        if not isinstance(item, dict):
+            continue
+        item = dict(item)
+        amount = item.get("amount")
+        if isinstance(amount, str):
+            match = re.search(r"\d+(?:[.,]\d+)?", amount)
+            item["amount"] = float(match.group(0).replace(",", ".")) if match else 0
+        if isinstance(item.get("amount"), (int, float)) and item["amount"] > 1000:
+            item["amount"] = 1000
+        if isinstance(item.get("unit"), str):
+            item["unit"] = item["unit"].strip().lower().replace("gram", "g").replace("gam", "g")
+        item["reason"] = str(item.get("reason") or REASON_FALLBACK)[:220]
+        ingredients.append(item)
+    if "ingredients" in data:
+        data["ingredients"] = ingredients[:8]
+    for key, limit in (("title", 90), ("rationale", 500), ("unable_reason", 300)):
+        if isinstance(data.get(key), str):
+            data[key] = data[key][:limit]
+    if isinstance(data.get("prep_minutes"), (int, float)):
+        data["prep_minutes"] = int(min(60, max(1, data["prep_minutes"])))
+    for key in ("suggested_ingredient_ids", "omitted_selected", "clarification_needed"):
+        if isinstance(data.get(key), list):
+            data[key] = data[key][: (4 if key == "suggested_ingredient_ids" else 5 if key == "clarification_needed" else 8)]
+    if isinstance(data.get("omitted_selected"), list):
+        data["omitted_selected"] = [
+            {str(k): str(v) for k, v in entry.items()} for entry in data["omitted_selected"] if isinstance(entry, dict)
+        ]
+    return data

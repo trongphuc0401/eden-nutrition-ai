@@ -138,15 +138,17 @@ class RecipeGenerationTests(unittest.TestCase):
 
         calls: list[str] = []
 
-        def fake_urlopen(request, timeout):
-            model = jsonlib.loads(request.data)["model"]
+        from app.services.llm_http import LLMHTTPError
+
+        def fake_post(**kwargs):
+            model = kwargs["payload"]["model"]
             calls.append(model)
             if model == "glm-4.7-flash":
-                raise HTTPError(request.full_url, 429, "Too Many Requests", {}, io.BytesIO(b"{}"))
-            body = {"choices": [{"message": {"content": '{"title": "ok"}'}}], "usage": {}}
-            return io.BytesIO(jsonlib.dumps(body).encode())
+                raise LLMHTTPError(429, "HTTP 429")
+            return {"choices": [{"message": {"content": '{"title": "ok"}'}}], "usage": {}}
 
-        with patch.object(settings, "zai_api_key", "test-key"), patch.object(settings, "zai_model", "glm-4.7-flash"),                 patch("app.services.recipe_generation_service.urllib.request.urlopen", side_effect=fake_urlopen):
+        with patch.object(settings, "zai_api_key", "test-key"), patch.object(settings, "zai_model", "glm-4.7-flash"), \
+                patch("app.services.recipe_generation_service.post_chat_completion", side_effect=fake_post):
             payload, _, model = _call_zai("prompt", timelib.monotonic() + 30)
         self.assertEqual(payload, {"title": "ok"})
         self.assertEqual(model, "glm-4.5-flash")
@@ -263,8 +265,8 @@ class OpenAIReportModelTests(unittest.TestCase):
         selected, _ = resolve_ingredients(["cam"])
         captured: list[tuple[str, dict]] = []
 
-        def fake_urlopen(request, timeout):
-            captured.append((request.full_url, jsonlib.loads(request.data.decode("utf-8"))))
+        def fake_post(**kwargs):
+            captured.append((f"{kwargs['base_url']}/chat/completions", kwargs["payload"]))
             content = jsonlib.dumps(
                 {
                     "title": "Sinh tố cam tươi",
@@ -276,10 +278,10 @@ class OpenAIReportModelTests(unittest.TestCase):
                 },
                 ensure_ascii=False,
             )
-            return io.BytesIO(jsonlib.dumps({"choices": [{"message": {"content": content}}], "usage": {"total_tokens": 50}}).encode())
+            return {"choices": [{"message": {"content": content}}], "usage": {"total_tokens": 50}}
 
         with patch.object(settings, "report_recipe_mode", "zai"), patch.object(settings, "openai_api_key", "sk-test"), \
-                patch("app.services.recipe_generation_service.urllib.request.urlopen", side_effect=fake_urlopen):
+                patch("app.services.recipe_generation_service.post_chat_completion", side_effect=fake_post):
             for model_id in ("gpt-6-luna", "gpt-6-sol"):
                 proposal, metadata = generate_recipe_proposal(
                     profile=PROFILE,
@@ -316,3 +318,65 @@ class OpenAIReportModelTests(unittest.TestCase):
             self.assertIn("gpt-6-sol", ids)
         finally:
             app.dependency_overrides.clear()
+
+
+class MechanicalRepairTests(unittest.TestCase):
+    @patch("app.services.recipe_generation_service._call_zai")
+    def test_bookkeeping_slips_are_fixed_without_another_model_call(self, call_zai) -> None:
+        call_zai.return_value = (
+            {
+                "title": "Sinh tố cam",
+                "ingredients": [
+                    {"ingredient_id": "cam", "amount": "150g", "unit": "gram", "reason": "trái cây"},
+                    {"ingredient_id": "cam", "amount": 50, "unit": "g", "reason": "lặp"},
+                    {"ingredient_id": "tu-tao", "amount": 100, "unit": "g", "reason": "không có"},
+                ],
+                "suggested_ingredient_ids": None,
+                "steps": ["Rửa cam.", "Cho 200 g cam vào máy.", "Xay mịn.", "Dùng ngay."],
+                "prep_minutes": 5,
+                "rationale": "Đơn giản.",
+            },
+            {},
+            "glm-4.7-flash",
+        )
+        selected, _ = resolve_ingredients(["cam"])
+        with patch.object(settings, "report_recipe_mode", "zai"), patch.object(settings, "zai_api_key", "test-key"):
+            proposal, metadata = generate_recipe_proposal(
+                profile=PROFILE, selected=selected, servings=1, user_prompt="", allow_suggestions=False, rejected_ids=[],
+            )
+        self.assertEqual(call_zai.call_count, 1)
+        self.assertEqual(metadata["repairs"], 0)
+        self.assertEqual([item.ingredient_id for item in proposal.ingredients], ["cam"])
+        self.assertEqual(proposal.ingredients[0].amount, 200)
+        self.assertNotRegex(" ".join(proposal.steps), r"\d+\s*g\b")
+
+    @patch("app.services.recipe_generation_service._call_zai")
+    def test_steps_naming_other_ingredients_fall_back_to_generic_steps(self, call_zai) -> None:
+        call_zai.return_value = (
+            {
+                "title": "Sinh tố cam",
+                "ingredients": [{"ingredient_id": "cam", "amount": 150, "unit": "g", "reason": "trái cây"}],
+                "steps": ["Rửa cam.", "Thêm yến mạch cho sánh.", "Xay mịn."],
+                "prep_minutes": 5,
+                "rationale": "Đơn giản.",
+            },
+            {},
+            "glm-4.7-flash",
+        )
+        selected, _ = resolve_ingredients(["cam"])
+        with patch.object(settings, "report_recipe_mode", "zai"), patch.object(settings, "zai_api_key", "test-key"):
+            proposal, metadata = generate_recipe_proposal(
+                profile=PROFILE, selected=selected, servings=1, user_prompt="", allow_suggestions=False, rejected_ids=[],
+            )
+        self.assertTrue(metadata.get("generic_steps"))
+        self.assertNotIn("yến mạch", " ".join(proposal.steps))
+
+    @patch("app.services.recipe_generation_service._call_zai")
+    def test_final_error_names_the_failed_checks(self, call_zai) -> None:
+        call_zai.return_value = ({"title": "x"}, {}, "glm-4.7-flash")
+        selected, _ = resolve_ingredients(["cam"])
+        with patch.object(settings, "report_recipe_mode", "zai"), patch.object(settings, "zai_api_key", "test-key"):
+            with self.assertRaisesRegex(RecipeGenerationError, "ingredients"):
+                generate_recipe_proposal(
+                    profile=PROFILE, selected=selected, servings=1, user_prompt="", allow_suggestions=False, rejected_ids=[],
+                )

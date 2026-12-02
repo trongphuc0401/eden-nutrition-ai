@@ -7,17 +7,15 @@ failure falls back to the template text. Cards (structured nutrition tables) and
 from __future__ import annotations
 
 import json
-import time
-import urllib.request
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.error import HTTPError, URLError
 
 from app.config import settings
 from app.services.chat.intents import Intent
 from app.services.chat.models import get_model_spec
 from app.services.chat.tools import NUTRIENT_LABELS, ingredient_facts, profile_check, suggestions_for
+from app.services import llm_http
 from app.services.llm_provider_utils import build_chat_completion_payload, provider_connection
 from app.services.personalization_service import describe
 
@@ -280,7 +278,7 @@ SYSTEM_PROMPT = (
 )
 
 
-def stream_answer(answer: Answer, message: str, history: list[dict[str, Any]], model: str | None = None) -> Iterator[str]:
+async def stream_answer(answer: Answer, message: str, history: list[dict[str, Any]], model: str | None = None) -> AsyncIterator[str]:
     """Yield answer text chunks: LLM stream when enabled and configured, otherwise the template text in small pieces."""
     if settings.chat_mode.strip().lower() != "template":
         spec = get_model_spec(model)
@@ -288,14 +286,13 @@ def stream_answer(answer: Answer, message: str, history: list[dict[str, Any]], m
         _, api_key = provider_connection(provider)
         if api_key:
             produced = False
-            stream_fn = _openai_stream if provider == "openai" else _zai_stream
             try:
-                for chunk in stream_fn(answer, message, history, spec["id"]):
+                async for chunk in _stream_chat_completion(provider, answer, message, history, spec["id"]):
                     produced = True
                     yield chunk
                 if produced:
                     return
-            except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError) as error:
+            except (llm_http.LLMHTTPError, ValueError, KeyError) as error:
                 if produced:
                     yield f"\n\n(Không thể hoàn tất câu trả lời: {type(error).__name__}.)"
                     return
@@ -309,7 +306,7 @@ def _chunks(text: str, size: int = 24) -> Iterator[str]:
         yield " ".join(words[start:start + size]) + (" " if start + size < len(words) else "")
 
 
-def _stream_chat_completion(provider: str, answer: Answer, message: str, history: list[dict[str, Any]], model: str) -> Iterator[str]:
+async def _stream_chat_completion(provider: str, answer: Answer, message: str, history: list[dict[str, Any]], model: str) -> AsyncIterator[str]:
     base_url, api_key = provider_connection(provider)
     if not api_key:
         raise ValueError(f"{provider} API key is not configured.")
@@ -321,30 +318,8 @@ def _stream_chat_completion(provider: str, answer: Answer, message: str, history
                                      f"\n\nDRAFT (đúng số liệu, hãy viết lại tự nhiên hơn):\n{answer.text}")},
     ]
     payload = build_chat_completion_payload(provider, model, messages, stream=True, temperature=0.3)
-    request = urllib.request.Request(
-        f"{base_url}/chat/completions",
-        data=json.dumps(payload).encode("utf-8"), method="POST",
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
-    )
-    deadline = time.monotonic() + settings.report_model_timeout_seconds
-    with urllib.request.urlopen(request, timeout=settings.report_model_timeout_seconds) as response:
-        for raw in response:
-            if time.monotonic() > deadline:
-                raise TimeoutError("chat stream exceeded timeout")
-            line = raw.decode("utf-8").strip()
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if data == "[DONE]":
-                break
-            delta = json.loads(data)["choices"][0].get("delta", {}).get("content")
-            if delta:
-                yield delta
-
-
-def _zai_stream(answer: Answer, message: str, history: list[dict[str, Any]], model: str) -> Iterator[str]:
-    yield from _stream_chat_completion("zai", answer, message, history, model)
-
-
-def _openai_stream(answer: Answer, message: str, history: list[dict[str, Any]], model: str) -> Iterator[str]:
-    yield from _stream_chat_completion("openai", answer, message, history, model)
+    async for delta in llm_http.stream_chat_completion(
+        base_url=base_url, api_key=api_key, payload=payload, provider=provider, purpose="chat_answer",
+        timeout=settings.report_model_timeout_seconds,
+    ):
+        yield delta

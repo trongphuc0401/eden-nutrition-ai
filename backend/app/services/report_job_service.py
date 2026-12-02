@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import logging
 import threading
+import time
 import uuid
 import json
 import queue
 import socket
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import text
@@ -15,6 +17,9 @@ from app.agents.report_graph import report_graph
 from app.config import settings
 from app.database import SessionLocal
 from app.schemas.report_schema import ReportConfirmationRequest, ReportEvent, ReportRequest
+from app.services.rate_limit_service import RateLimitExceeded, rate_limiter, report_hour_limit
+
+logger = logging.getLogger(__name__)
 
 
 NODE_MESSAGES = {
@@ -33,6 +38,12 @@ NODE_MESSAGES = {
 }
 TERMINAL = {"completed", "review", "rejected", "failed", "cancelled"}
 CLAIM_RETRY_SECONDS = 30
+MAX_ATTEMPTS = 3  # a job that crashed its worker this many times is failed instead of retried forever
+
+
+def external_worker() -> bool:
+    """Jobs run in a separate `python -m app.worker` process; this process only queues and reads them."""
+    return settings.report_worker_mode.strip().lower() == "external" and settings.report_job_persistence_enabled
 
 
 class RateLimitError(Exception):
@@ -46,9 +57,36 @@ class ReportJobService:
         self._lock = threading.RLock()
         self._queue: queue.Queue[str] = queue.Queue()
         self._worker_id = f"{socket.gethostname()}-{uuid.uuid4().hex[:8]}"
+        if external_worker():
+            return  # the worker process claims jobs from Postgres; nothing to restore or run here
         self._worker = threading.Thread(target=self._work, name="report-worker", daemon=True)
         self._restore_jobs()
         self._worker.start()
+
+    # ------------------------------------------------------------------ shared state (external mode reads Postgres)
+    def _job(self, report_id: str) -> dict[str, Any]:
+        """The job as every instance sees it: Postgres in external mode, memory otherwise. KeyError if unknown."""
+        if external_worker():
+            stored = self._load_stored(report_id)
+            with self._lock:
+                if stored is not None:
+                    self._jobs[report_id] = stored
+                elif report_id not in self._jobs:
+                    raise KeyError(report_id)
+        return self._jobs[report_id]
+
+    def _find_idempotent(self, key: str) -> str | None:
+        with self._lock:
+            existing = self._idempotency.get(key)
+        if existing or not external_worker():
+            return existing
+        try:
+            with SessionLocal() as db:
+                return db.execute(
+                    text("SELECT report_id FROM report_jobs WHERE idempotency_key = :key"), {"key": key}
+                ).scalar_one_or_none()
+        except SQLAlchemyError:
+            return None
 
     def create(
         self,
@@ -60,12 +98,12 @@ class ReportJobService:
             # Keys are client-chosen, so scope them per user to avoid cross-user collisions.
             idempotency_key = f"{owner_id}:{idempotency_key}"
         if idempotency_key:
-            with self._lock:
-                existing = self._idempotency.get(idempotency_key)
-                if existing and existing in self._jobs:
+            existing = self._find_idempotent(idempotency_key)
+            if existing and self.exists(existing):
+                with self._lock:
                     if self._jobs[existing]["request"] != request.model_dump(by_alias=True, mode="json"):
                         raise ValueError("Idempotency-Key đã được dùng cho một yêu cầu khác.")
-                    return self.snapshot(existing)
+                return self.snapshot(existing)
         self._check_rate_limit(owner_id)
         report_id = f"rpt_{uuid.uuid4().hex[:12]}"
         now = datetime.now(timezone.utc)
@@ -91,22 +129,93 @@ class ReportJobService:
                 self._idempotency[idempotency_key] = report_id
             self._event(job, "queued", "queued", "Đã tiếp nhận yêu cầu tạo report")
             self._persist(job)
-        self._queue.put(report_id)
+        if owner_id:
+            rate_limiter.hit(report_hour_limit(), owner_id)
+        if not external_worker():
+            self._queue.put(report_id)
         return self.snapshot(report_id)
 
     def _check_rate_limit(self, owner_id: str | None) -> None:
-        limit = settings.report_rate_limit_per_hour
-        if not owner_id or limit <= 0:
+        """Counted in Postgres (rate_limit_hits), so every instance enforces the same quota."""
+        if not owner_id:
             return
-        since = datetime.now(timezone.utc) - timedelta(hours=1)
+        try:
+            rate_limiter.check(report_hour_limit(), owner_id)
+        except RateLimitExceeded as error:
+            minutes = max(1, round(error.retry_after / 60))
+            raise RateLimitError(
+                f"Bạn đã tạo {error.count} report trong 1 giờ qua. Vui lòng thử lại sau khoảng {minutes} phút."
+            ) from error
+
+    # ------------------------------------------------------------------ external worker loop
+    def _claim_next(self) -> str | None:
+        """Take the oldest runnable job. SKIP LOCKED lets several workers poll the same table safely."""
+        with SessionLocal.begin() as db:
+            row = db.execute(
+                text(
+                    """
+                    UPDATE report_jobs
+                       SET lease_owner = :owner, lease_expires_at = NOW() + INTERVAL '4 minutes'
+                     WHERE report_id = (
+                           SELECT report_id FROM report_jobs
+                            WHERE status IN ('queued', 'running')
+                              AND (lease_owner IS NULL OR lease_expires_at < NOW())
+                            ORDER BY updated_at
+                            FOR UPDATE SKIP LOCKED
+                            LIMIT 1)
+                    RETURNING report_id, payload
+                    """
+                ),
+                {"owner": self._worker_id},
+            ).mappings().one_or_none()
+        if row is None:
+            return None
+        job = row["payload"] if isinstance(row["payload"], dict) else json.loads(row["payload"])
+        job["attempts"] = int(job.get("attempts") or 0) + 1
         with self._lock:
-            recent = sum(
-                1
-                for job in self._jobs.values()
-                if job.get("owner_id") == owner_id and self._as_datetime(job.get("created_at")) >= since
-            )
-        if recent >= limit:
-            raise RateLimitError(f"Bạn đã tạo {recent} report trong 1 giờ qua. Vui lòng thử lại sau.")
+            self._jobs[row["report_id"]] = job
+            if job["attempts"] > MAX_ATTEMPTS:
+                job["status"] = "failed"
+                job["error"] = "Report bị gián đoạn nhiều lần khi đang xử lý."
+                self._event(job, "failed", "failed", "Không thể tạo report")
+                self._persist(job)
+                self._release_job(row["report_id"])
+                self._jobs.pop(row["report_id"], None)
+                return None
+        return row["report_id"]
+
+    def work_forever(self, stop: threading.Event | None = None) -> None:
+        """Main loop of `python -m app.worker`."""
+        logger.info("report worker %s started", self._worker_id)
+        while not (stop and stop.is_set()):
+            try:
+                report_id = self._claim_next()
+            except SQLAlchemyError as error:
+                logger.warning("report worker cannot reach Postgres: %s", type(error).__name__)
+                time.sleep(5)
+                continue
+            if report_id is None:
+                time.sleep(settings.report_worker_poll_seconds)
+                continue
+            self.run(report_id)
+            with self._lock:
+                self._jobs.pop(report_id, None)  # the worker keeps no state between jobs
+
+    def _cancel_requested_elsewhere(self, report_id: str) -> bool:
+        """In external mode the cancel button is pressed on a web instance: read the flag from Postgres."""
+        if not external_worker():
+            return False
+        stored = self._load_stored(report_id)
+        return bool(stored and stored.get("cancel_requested"))
+
+    def forget_owner(self, owner_id: str) -> None:
+        """Drop a deleted account's jobs from memory (Postgres rows are removed with the account)."""
+        with self._lock:
+            for report_id in [key for key, job in self._jobs.items() if job.get("owner_id") == owner_id]:
+                job = self._jobs.pop(report_id)
+                job["cancel_requested"] = True
+                if job.get("idempotency_key"):
+                    self._idempotency.pop(job["idempotency_key"], None)
 
     def _work(self) -> None:
         while True:
@@ -139,11 +248,17 @@ class ReportJobService:
                 db.execute(
                     text(
                         """
-                        INSERT INTO report_jobs (report_id, idempotency_key, status, payload, updated_at)
-                        VALUES (:report_id, :idempotency_key, :status, CAST(:payload AS JSONB), NOW())
+                        INSERT INTO report_jobs (report_id, idempotency_key, status, payload, owner_id, pdf_key, updated_at)
+                        VALUES (:report_id, :idempotency_key, :status, CAST(:payload AS JSONB), :owner_id, :pdf_key, NOW())
                         ON CONFLICT (report_id) DO UPDATE SET
                           status = EXCLUDED.status,
-                          payload = EXCLUDED.payload,
+                          -- a cancel saved by a web instance must survive the worker's next progress write
+                          payload = CASE WHEN report_jobs.payload->>'cancel_requested' = 'true'
+                                              AND EXCLUDED.status IN ('queued', 'running')
+                                         THEN jsonb_set(EXCLUDED.payload, '{cancel_requested}', 'true'::jsonb)
+                                         ELSE EXCLUDED.payload END,
+                          owner_id = EXCLUDED.owner_id,
+                          pdf_key = EXCLUDED.pdf_key,
                           updated_at = NOW()
                         """
                     ),
@@ -152,6 +267,8 @@ class ReportJobService:
                         "idempotency_key": job.get("idempotency_key"),
                         "status": job["status"],
                         "payload": json.dumps(payload, ensure_ascii=False),
+                        "owner_id": job.get("owner_id"),
+                        "pdf_key": ((job.get("state") or {}).get("pdf_metadata") or {}).get("path"),
                     },
                 )
         except SQLAlchemyError as error:
@@ -288,8 +405,14 @@ class ReportJobService:
         aggregate = dict(initial)
         try:
             for update in report_graph.stream(initial, config=config, stream_mode="updates"):
+                cancelled_elsewhere = self._cancel_requested_elsewhere(report_id)
                 with self._lock:
-                    job = self._jobs[report_id]
+                    job = self._jobs.get(report_id)
+                    if job is None:  # the account was deleted while the job ran
+                        self._release_job(report_id)
+                        return
+                    if cancelled_elsewhere:
+                        job["cancel_requested"] = True
                     if job["cancel_requested"]:
                         job["status"] = "cancelled"
                         self._event(job, "cancelled", "cancelled", "Đã dừng workflow theo yêu cầu")
@@ -329,7 +452,7 @@ class ReportJobService:
 
     def confirm(self, report_id: str, confirmation: ReportConfirmationRequest) -> dict[str, Any]:
         with self._lock:
-            job = self._jobs[report_id]
+            job = self._job(report_id)
             if job["status"] != "awaiting_confirmation":
                 raise ValueError("Report hiện không chờ xác nhận.")
             proposal = job.get("state", {}).get("recipe_proposal") or {}
@@ -353,12 +476,13 @@ class ReportJobService:
             job["cancel_requested"] = False
             self._event(job, "confirmation", "queued", "Đã ghi nhận lựa chọn nguyên liệu và xếp lại workflow")
             self._persist(job)
-        self._queue.put(report_id)
+        if not external_worker():
+            self._queue.put(report_id)
         return self.snapshot(report_id)
 
     def cancel(self, report_id: str) -> dict[str, Any]:
         with self._lock:
-            job = self._jobs[report_id]
+            job = self._job(report_id)
             if job["status"] == "awaiting_confirmation":
                 job["status"] = "cancelled"
                 job["cancel_requested"] = True
@@ -371,16 +495,20 @@ class ReportJobService:
         return self.snapshot(report_id)
 
     def exists(self, report_id: str) -> bool:
-        with self._lock:
-            return report_id in self._jobs
+        try:
+            self._job(report_id)
+            return True
+        except KeyError:
+            return False
 
     def owner_id(self, report_id: str) -> str | None:
         with self._lock:
-            return self._jobs[report_id].get("owner_id")
+            job = self._jobs.get(report_id)
+        return (job or self._job(report_id)).get("owner_id")
 
     def snapshot(self, report_id: str) -> dict[str, Any]:
         with self._lock:
-            job = self._jobs[report_id]
+            job = self._jobs.get(report_id) or self._job(report_id)
             state = job.get("state", {})
             document = state.get("report_document")
             pdf = state.get("pdf_metadata") or {}
@@ -411,7 +539,7 @@ class ReportJobService:
 
     def events_after(self, report_id: str, sequence: int) -> tuple[list[dict[str, Any]], str]:
         with self._lock:
-            job = self._jobs[report_id]
+            job = self._job(report_id)
             return [event for event in job["events"] if event["sequence"] > sequence], job["status"]
 
 

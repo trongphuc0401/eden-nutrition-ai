@@ -7,11 +7,15 @@ import os
 os.environ["REPORT_JOB_PERSISTENCE_ENABLED"] = "false"
 os.environ["CHAT_PERSISTENCE_ENABLED"] = "false"
 os.environ["REFERENCE_DATA_SOURCE"] = "json"
+os.environ["RATE_LIMIT_BACKEND"] = "memory"
+os.environ["REPORT_WORKER_MODE"] = "inline"
+os.environ["PDF_STORAGE"] = "local"
 
 import pytest  # noqa: E402
 
 from app.config import settings  # noqa: E402
 from app.services import reference_repository  # noqa: E402
+from app.services.rate_limit_service import rate_limiter  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -21,6 +25,9 @@ def json_reference_data(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(settings, "report_job_persistence_enabled", False)
     monkeypatch.setattr(settings, "chat_persistence_enabled", False)
     monkeypatch.setattr(settings, "chat_mode", "template")
+    monkeypatch.setattr(settings, "rate_limit_backend", "memory")
+    monkeypatch.setattr(settings, "privacy_consent_required", False)
+    rate_limiter.clear_memory()
     reference_repository.clear_cache()
     yield
     reference_repository.clear_cache()

@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
-import { changePassword, updateAccount } from "@/lib/api";
+import { changePassword, deleteAccount, updateAccount } from "@/lib/api";
 import type { SessionUser } from "@/lib/types";
 
 export function AccountSecurityModal({
@@ -14,12 +14,15 @@ export function AccountSecurityModal({
   onClose,
   onUpdated,
   onSuccess,
+  onDeleted,
 }: {
   open: boolean;
   user: SessionUser;
   onClose: () => void;
   onUpdated: (user: SessionUser) => void;
   onSuccess: (message: string) => void;
+  /** called after the account and all its data were deleted on the server */
+  onDeleted: () => void;
 }) {
   const [name, setName] = useState(user.name ?? "");
   const [email, setEmail] = useState(user.email ?? "");
@@ -30,7 +33,29 @@ export function AccountSecurityModal({
   const [savingPassword, setSavingPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [deleteStep, setDeleteStep] = useState(false);
+  const [deleteConfirm, setDeleteConfirm] = useState("");
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
   const hasPassword = Boolean(user.has_password);
+  const deleteReady = deleteConfirm.trim().toUpperCase() === "XOA" && (!hasPassword || deletePassword.length > 0);
+
+  const handleDelete = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!deleteReady || deleting) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await deleteAccount({ confirm: deleteConfirm.trim(), password: hasPassword ? deletePassword : undefined });
+      onDeleted();
+    } catch (err) {
+      setDeleteError(err instanceof Error ? `${err.message} Tài khoản chưa bị xóa.` : "Chưa xóa được tài khoản. Dữ liệu của bạn vẫn còn nguyên, hãy thử lại.");
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const handleSaveAccount = async (event: FormEvent) => {
     event.preventDefault();
@@ -196,6 +221,46 @@ export function AccountSecurityModal({
             </Button>
           </div>
         </form>
+
+        <section aria-labelledby="delete-account-title" className="space-y-4 rounded-card border border-coral-line bg-coral-soft p-4 sm:p-5">
+          <div>
+            <h3 id="delete-account-title" className="text-base font-semibold text-coral-strong">Xóa tài khoản và dữ liệu</h3>
+            <p className="mt-1 text-sm leading-6 text-ink">
+              Xóa vĩnh viễn tài khoản, hồ sơ sức khỏe, lịch sử chat, báo cáo và file PDF. Thao tác này rút lại sự đồng ý xử lý dữ liệu và <strong>không thể hoàn tác</strong>.
+            </p>
+          </div>
+          {!deleteStep ? (
+            <div className="flex justify-end">
+              <Button variant="secondary" onClick={() => setDeleteStep(true)}>
+                <Icon name="trash" className="size-4" />Tôi muốn xóa tài khoản
+              </Button>
+            </div>
+          ) : (
+            <form onSubmit={handleDelete} className="space-y-4">
+              <Field label="Nhập XOA để xác nhận" help="Viết hoa hoặc thường đều được.">
+                {(id, helpId) => (
+                  <input id={id} aria-describedby={helpId} className="field" type="text" autoComplete="off" value={deleteConfirm}
+                    disabled={deleting} data-autofocus onChange={(event) => { setDeleteConfirm(event.target.value); setDeleteError(null); }} />
+                )}
+              </Field>
+              {hasPassword && (
+                <Field label="Mật khẩu hiện tại">
+                  {(id) => (
+                    <input id={id} className="field" type="password" autoComplete="current-password" value={deletePassword}
+                      disabled={deleting} onChange={(event) => { setDeletePassword(event.target.value); setDeleteError(null); }} />
+                  )}
+                </Field>
+              )}
+              {deleteError && <p role="alert" className="rounded-xl border border-coral-line bg-card px-3.5 py-2.5 text-sm font-medium text-coral-strong">{deleteError}</p>}
+              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+                <Button variant="ghost" disabled={deleting} onClick={() => { setDeleteStep(false); setDeleteConfirm(""); setDeletePassword(""); setDeleteError(null); }}>Giữ tài khoản</Button>
+                <Button type="submit" variant="destructive" disabled={!deleteReady || deleting}>
+                  {deleting ? "Đang xóa dữ liệu…" : "Xóa vĩnh viễn"}
+                </Button>
+              </div>
+            </form>
+          )}
+        </section>
       </div>
     </Modal>
   );

@@ -2,17 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 
-from app.api.auth_routes import require_user
+from app.api.auth_routes import require_consent, require_user
 from app.config import settings
 from app.schemas.profile_schema import ProfileInput
 from app.schemas.report_schema import ReportConfirmationRequest, ReportCreatedResponse, ReportRequest, ReportStatusResponse
 from app.services.chat.models import default_report_model, list_chat_models, report_llm_enabled
-from app.services.report_job_service import TERMINAL, RateLimitError, report_job_service
+from app.services.pdf_storage import PdfStorageError, pdf_storage
+from app.services.report_job_service import TERMINAL, RateLimitError, external_worker, report_job_service
 
 
 router = APIRouter(prefix="/v1/reports", tags=["reports"])
@@ -30,7 +30,7 @@ def _require(report_id: str, user: dict) -> dict:
 def create_report(
     request: ReportRequest,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    user: dict = CurrentUser,
+    user: dict = Depends(require_consent),
 ) -> dict:
     try:
         return report_job_service.create(request, idempotency_key=idempotency_key, owner_id=user["id"])
@@ -86,17 +86,25 @@ async def report_events(report_id: str, after: int = 0, user: dict = CurrentUser
             if current_status in TERMINAL or current_status == "awaiting_confirmation":
                 yield f"event: close\ndata: {json.dumps({'status': current_status})}\n\n"
                 break
-            await asyncio.sleep(0.35)
+            # external mode reads Postgres on every poll: poll less often there
+            await asyncio.sleep(1.0 if external_worker() else 0.35)
 
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
-@router.get("/{report_id}/pdf")
-def download_pdf(report_id: str, user: dict = CurrentUser) -> FileResponse:
+@router.get("/{report_id}/pdf", response_model=None)
+def download_pdf(report_id: str, user: dict = CurrentUser) -> FileResponse | RedirectResponse:
     job = _require(report_id, user)
     if job["status"] not in {"completed", "review"} or not job.get("pdf_path"):
         raise HTTPException(status_code=409, detail="PDF chưa sẵn sàng")
-    path = Path(job["pdf_path"])
-    if not path.exists():
+    key = job["pdf_path"]
+    if pdf_storage.is_remote(key):
+        try:
+            # short-lived signed URL: the file never passes through this instance
+            return RedirectResponse(pdf_storage.signed_url(key, f"{report_id}.pdf"), status_code=307)
+        except PdfStorageError as error:
+            raise HTTPException(status_code=503, detail=str(error)) from error
+    path = pdf_storage.local_path(key)
+    if path is None:
         raise HTTPException(status_code=410, detail="File PDF không còn tồn tại")
     return FileResponse(path, media_type="application/pdf", filename=f"{report_id}.pdf")

@@ -31,6 +31,28 @@ class Settings(BaseSettings):
     report_job_active_timeout_seconds: int = 180
     report_job_persistence_enabled: bool = True
     report_rate_limit_per_hour: int = 10
+    # inline: the web process runs report jobs in a thread (single instance, local dev).
+    # external: web only queues jobs in Postgres; `python -m app.worker` runs them (any number of instances).
+    report_worker_mode: str = "inline"
+    report_worker_poll_seconds: float = 1.0
+    rate_limit_backend: str = "auto"  # auto (Postgres, memory when unreachable) | db | memory
+    login_max_failures: int = 5  # per account inside the lockout window
+    login_max_failures_per_ip: int = 20
+    login_lockout_seconds: int = 900
+    chat_rate_limit_per_minute: int = 8
+    chat_rate_limit_per_day: int = 200
+    # local: PDFs on disk (PDF_OUTPUT_DIR). supabase: Supabase Storage bucket, downloaded through signed URLs.
+    pdf_storage: str = "local"
+    supabase_url: str | None = None
+    supabase_service_role_key: str | None = None
+    supabase_storage_bucket: str = "report-pdfs"
+    pdf_signed_url_seconds: int = 300
+    privacy_policy_version: str = "2026-12-02"
+    privacy_consent_required: bool = True  # health-data endpoints refuse users without current consent
+    llm_http_timeout_seconds: float = 45.0
+    langfuse_public_key: str | None = None
+    langfuse_secret_key: str | None = None
+    langfuse_host: str = "https://cloud.langfuse.com"
     reference_data_source: str = "auto"  # auto | db | json
     reference_min_db_ingredients: int = 20
     reference_cache_seconds: int = 300
@@ -51,6 +73,12 @@ class Settings(BaseSettings):
         env_file=Path(__file__).resolve().parents[1] / ".env",
         env_file_encoding="utf-8",
     )
+
+    def model_post_init(self, __context) -> None:
+        # One source of truth for the Z.AI model: LLM_MODEL used to be set separately and drifted from ZAI_MODEL.
+        # When the legacy LLM path also uses Z.AI and LLM_MODEL is not set explicitly, it follows ZAI_MODEL.
+        if self.llm_provider.strip().lower() == "zai" and "llm_model" not in self.model_fields_set:
+            self.llm_model = self.zai_model
 
     @property
     def cors_origins(self) -> list[str]:
@@ -93,6 +121,11 @@ class Settings(BaseSettings):
             raise RuntimeError("APP_ENV=production must not use REPORT_RECIPE_MODE=mock")
         if len(self.session_secret or "") < 32:
             raise RuntimeError("SESSION_SECRET must be at least 32 characters")
+        if self.pdf_storage.strip().lower() == "supabase" and not (self.supabase_url and self.supabase_service_role_key):
+            raise RuntimeError("PDF_STORAGE=supabase requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY")
+        if self.report_worker_mode.strip().lower() == "external" and self.pdf_storage.strip().lower() == "local":
+            # the worker writes the PDF; a web instance on another machine could not serve it from local disk
+            raise RuntimeError("REPORT_WORKER_MODE=external needs shared PDF storage (PDF_STORAGE=supabase)")
 
 
 settings = Settings()

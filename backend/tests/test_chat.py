@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 from unittest.mock import patch
-from urllib.error import URLError
 
 import pytest
 from fastapi.testclient import TestClient
@@ -112,7 +111,13 @@ def test_prompt_injection_cannot_change_numbers(client) -> None:
 def test_llm_failure_falls_back_to_data_answer(client, monkeypatch) -> None:
     monkeypatch.setattr(settings, "chat_mode", "zai")
     monkeypatch.setattr(settings, "zai_api_key", "test-key")
-    with patch("app.services.chat.composer.urllib.request.urlopen", side_effect=URLError("offline")):
+    from app.services.llm_http import LLMHTTPError
+
+    async def offline(**kwargs):
+        raise LLMHTTPError(None, "ConnectError")
+        yield ""  # pragma: no cover
+
+    with patch("app.services.chat.composer.llm_http.stream_chat_completion", offline):
         result = turn(client, "dinh dưỡng của cam")
     assert result["error"] is None and "kcal" in result["text"]
 
@@ -246,11 +251,11 @@ def test_chosen_model_is_sent_and_unknown_models_are_refused(client, monkeypatch
     monkeypatch.setattr(settings, "zai_api_key", "test-key")
     sent: list[str] = []
 
-    def fake_stream(answer, message, history, model):
-        sent.append(model)
+    async def fake_stream(**kwargs):
+        sent.append(kwargs["payload"]["model"])
         yield "ok"
 
-    with patch("app.services.chat.composer._zai_stream", fake_stream):
+    with patch("app.services.chat.composer.llm_http.stream_chat_completion", fake_stream):
         for requested in ("glm-4.5-flash", "glm-5.3"):
             response = client.post("/v1/chat", json={"message": "dinh dưỡng của chuối", "profile": PROFILE, "model": requested})
             assert response.status_code == 200
@@ -269,13 +274,17 @@ def test_openai_luna_and_sol_stream_uses_openai_payload_and_falls_back_without_k
 
     captured: list[tuple[str, dict]] = []
 
-    def fake_urlopen(request, timeout):
-        captured.append((request.full_url, json.loads(request.data.decode("utf-8"))))
+    import httpx
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append((str(request.url), json.loads(request.content.decode("utf-8"))))
         sse_bytes = b'data: {"choices":[{"delta":{"content":"Cam rat giau vitamin C."}}]}\n\ndata: [DONE]\n\n'
-        return io.BytesIO(sse_bytes)
+        return httpx.Response(200, content=sse_bytes, headers={"Content-Type": "text/event-stream"})
 
     monkeypatch.setattr(settings, "openai_api_key", "sk-test")
-    with patch("app.services.chat.composer.urllib.request.urlopen", side_effect=fake_urlopen):
+    from app.services import llm_http
+    monkeypatch.setattr(llm_http, "_async_client", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    with patch.object(llm_http, "_sync_client", None):
         for model_id in ("gpt-6-luna", "gpt-6-sol"):
             res = client.post("/v1/chat", json={"message": "dinh dưỡng của cam", "profile": PROFILE, "model": model_id})
             assert res.status_code == 200

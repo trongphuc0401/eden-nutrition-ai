@@ -279,5 +279,12 @@ class ChatStore:
             except Exception:
                 pass
 
+    def forget_owner(self, owner_id: str) -> None:
+        """Drop the in-memory threads of a deleted account (database rows are deleted by the account deletion)."""
+        with self._lock:
+            for thread_id in [key for key, thread in self._threads.items() if thread.get("owner_id") == owner_id]:
+                self._threads.pop(thread_id, None)
+                self._messages.pop(thread_id, None)
+
 
 chat_store = ChatStore()

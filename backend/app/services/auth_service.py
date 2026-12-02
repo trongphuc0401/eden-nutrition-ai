@@ -8,7 +8,7 @@ import secrets
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.database import SessionLocal
@@ -392,3 +392,69 @@ def upsert_user_profile(*, user_id: str, data: dict[str, Any]) -> dict[str, Any]
             "database_unavailable",
             "Hệ thống cơ sở dữ liệu tạm thời không khả dụng. Vui lòng thử lại sau.",
         ) from error
+
+
+def record_privacy_consent(*, user_id: str, version: str) -> dict[str, Any]:
+    """Store the explicit consent to process health data (Nghị định 13/2023/NĐ-CP, điều 11)."""
+    uid = _parse_user_uuid(user_id)
+    try:
+        with SessionLocal.begin() as db:
+            db.execute(
+                text("UPDATE users SET privacy_consent_at = NOW(), privacy_consent_version = :version WHERE id = :id"),
+                {"version": version, "id": uid},
+            )
+            consented_at = db.execute(text("SELECT privacy_consent_at FROM users WHERE id = :id"), {"id": uid}).scalar_one_or_none()
+    except SQLAlchemyError as error:
+        raise AuthError(503, "database_unavailable", "Hệ thống cơ sở dữ liệu tạm thời không khả dụng. Vui lòng thử lại sau.") from error
+    return {"version": version, "consented_at": consented_at.isoformat() if consented_at else None}
+
+
+def get_privacy_consent(user_id: str) -> dict[str, Any] | None:
+    try:
+        uid = UUID(user_id)
+    except ValueError:
+        return None
+    try:
+        with SessionLocal() as db:
+            row = db.execute(
+                text("SELECT privacy_consent_at, privacy_consent_version FROM users WHERE id = :id"), {"id": uid}
+            ).mappings().one_or_none()
+    except SQLAlchemyError:
+        return None
+    if not row or not row["privacy_consent_at"]:
+        return None
+    return {"version": row["privacy_consent_version"], "consented_at": row["privacy_consent_at"].isoformat()}
+
+
+def delete_user_account(user_id: str) -> dict[str, int]:
+    """Delete the account and every row that belongs to it, in one transaction.
+
+    Returns the PDF storage keys of the deleted reports so the caller can remove the files too.
+    """
+    uid = _parse_user_uuid(user_id)
+    owner = str(uid)
+    counts: dict[str, Any] = {}
+    try:
+        with SessionLocal.begin() as db:
+            pdf_rows = db.execute(
+                text(
+                    "SELECT COALESCE(pdf_key, payload->'state'->'pdf_metadata'->>'path') FROM report_jobs "
+                    "WHERE owner_id = :owner OR payload->>'owner_id' = :owner"
+                ),
+                {"owner": owner},
+            ).scalars().all()
+            counts["pdf_keys"] = [key for key in pdf_rows if key]
+            for name, statement in (
+                ("chat_threads", "DELETE FROM chat_threads WHERE owner_id = :owner"),  # messages cascade
+                ("report_jobs", "DELETE FROM report_jobs WHERE owner_id = :owner OR payload->>'owner_id' = :owner"),
+                ("rate_limit_hits", "DELETE FROM rate_limit_hits WHERE subject = :owner"),
+                ("smoothie_plans", "DELETE FROM smoothie_plans WHERE user_id = CAST(:owner AS UUID)"),
+                ("user_profiles", "DELETE FROM user_profiles WHERE user_id = CAST(:owner AS UUID)"),
+                ("users", "DELETE FROM users WHERE id = CAST(:owner AS UUID)"),
+            ):
+                counts[name] = db.execute(text(statement), {"owner": owner}).rowcount or 0
+    except SQLAlchemyError as error:
+        raise AuthError(503, "database_unavailable", "Không thể xóa tài khoản lúc này. Vui lòng thử lại sau.") from error
+    if not counts.get("users"):
+        raise AuthError(404, "user_not_found", "Không tìm thấy tài khoản.")
+    return counts

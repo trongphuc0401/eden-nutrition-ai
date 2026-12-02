@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Link from "next/link";
 import { Logo } from "@/components/brand/logo";
 import { Button, buttonClass } from "@/components/ui/button";
 import { Field } from "@/components/ui/field";
@@ -280,7 +281,7 @@ export function SignIn({
                   </a>
                 </>
               )}
-              <p className="text-xs leading-5 text-muted">Thông tin tài khoản được dùng để lưu riêng hồ sơ, lịch sử trò chuyện và báo cáo dinh dưỡng của bạn.</p>
+              <p className="text-xs leading-5 text-muted">Thông tin tài khoản được dùng để lưu riêng hồ sơ, lịch sử trò chuyện và báo cáo dinh dưỡng của bạn. Xem <Link href="/privacy" className="font-semibold text-action underline underline-offset-2">chính sách quyền riêng tư</Link>.</p>
             </div>
           )}
         </div>
