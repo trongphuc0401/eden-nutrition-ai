@@ -6,12 +6,12 @@ import { Button, buttonClass } from "@/components/ui/button";
 import { ContentImage } from "@/components/ui/content-image";
 import { Icon } from "@/components/ui/icon";
 import type { Report } from "@/lib/types";
-import { BalanceRadar } from "./report/balance-radar";
 import { NutrientRangeBars } from "./report/nutrient-range-bars";
+import { VerdictCard, verdictTone } from "./report/verdict-card";
 import { PrepSteps, ProfileChips, ScoreTiles, TrustFooter } from "./report/report-summary";
 import { IngredientSeasonTable, SeasonCalendar } from "./report/season-calendar";
 
-const TABS = [{ id: "recipe", label: "Công thức" }, { id: "nutrition", label: "Phân tích cá nhân hóa" }] as const;
+const TABS = [{ id: "recipe", label: "Công thức" }, { id: "nutrition", label: "Phân tích cho bạn" }] as const;
 type Tab = (typeof TABS)[number]["id"];
 
 export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report: Report; hometown: string; onToggleSaved: () => void; onCopy: (text: string) => void }) {
@@ -39,7 +39,9 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
         <header className="flex flex-col gap-4 border-b border-line pb-5 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
             <span className="flex flex-wrap gap-2">
-              <Badge tone={report.decision === "pass" ? "good" : "warn"}>{report.decision === "pass" ? "Đã đạt kiểm tra" : "Cần xem xét"}</Badge>
+              {detail?.verdict
+                ? <Badge tone={verdictTone(detail.verdict.level)}>{detail.verdict.label}</Badge>
+                : <Badge tone={report.decision === "pass" ? "good" : "warn"}>{report.decision === "pass" ? "Đã đạt kiểm tra" : "Cần xem xét"}</Badge>}
               {detail && inSeason && <Badge tone="good"><Icon name="leaf" className="size-3.5" />Đang vào mùa: Tháng {detail.month}</Badge>}
             </span>
             <h2 id={`report-${report.id}`} className="mt-3 text-2xl font-semibold text-strong">{report.name}</h2>
@@ -64,6 +66,8 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
 
         <div role="tabpanel" id={`panel-${report.id}-${tab}`} aria-labelledby={`tab-${report.id}-${tab}`} tabIndex={0} className="mt-6 rounded-xl">
           {tab === "recipe" ? (
+            <div className="space-y-6">
+            {detail?.verdict && <VerdictCard verdict={detail.verdict} />}
             <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_280px]">
               <div className="space-y-6">
                 <Card title="Thành phần">
@@ -87,18 +91,21 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
                     <div key={label} className="rounded-xl bg-cream p-3"><dt className="text-xs text-muted">{label}</dt><dd className="mt-1 font-semibold text-strong">{value ?? "—"} {value !== null ? unit : ""}</dd></div>
                   ))}</dl>
                 </Card>
-                {report.warning && <div className="rounded-xl border border-yellow-line bg-yellow-soft p-4 text-sm leading-6 text-yellow-text"><strong className="block text-strong">Lưu ý</strong>{report.warning}</div>}
-                <Card title="Vì sao phù hợp"><p className="text-sm leading-6 text-muted">{report.reason}</p></Card>
+                {detail?.warnings.length ? (
+                  <section className="rounded-xl border border-yellow-line bg-yellow-soft p-4 text-sm leading-6 text-ink" aria-labelledby={`warnings-${report.id}`}>
+                    <h3 id={`warnings-${report.id}`} className="font-semibold text-strong">Lưu ý trước khi dùng</h3>
+                    <ul className="mt-2 list-disc space-y-1.5 pl-5">{detail.warnings.map((item) => <li key={item}>{item}</li>)}</ul>
+                  </section>
+                ) : report.warning && <div className="rounded-xl border border-yellow-line bg-yellow-soft p-4 text-sm leading-6 text-yellow-text"><strong className="block text-strong">Lưu ý</strong>{report.warning}</div>}
+                <Card title="Phân tích cho bạn"><p className="text-sm leading-6 text-muted">{report.reason}</p></Card>
               </div>
+            </div>
             </div>
           ) : detail ? (
             <div className="space-y-5">
               {detail.profile && <ProfileChips profile={detail.profile} />}
               <ScoreTiles detail={detail} />
-              <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
-                <NutrientRangeBars rows={detail.nutrients} />
-                <BalanceRadar rows={detail.nutrients} />
-              </div>
+              <NutrientRangeBars rows={detail.nutrients} />
               <SeasonCalendar detail={detail} />
               <IngredientSeasonTable detail={detail} />
               <Card title="Nguồn và thông tin đã dùng">

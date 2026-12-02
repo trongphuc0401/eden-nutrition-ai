@@ -34,7 +34,12 @@ export type DocumentDetail = {
   missing_data?: string[];
   data_checks?: string[];
   disclaimer?: string;
+  verdict?: ReportVerdict | null;
+  warnings?: string[];
 };
+
+/** The answer a user reads first: can I drink this, why, and what to change. */
+export type ReportVerdict = { level: "good" | "adjust" | "avoid"; label: string; reasons: string[]; suggestions: string[] };
 
 export type NutrientRow = {
   key: NutrientKey; label: string; unit: string; value: number | null;
@@ -59,15 +64,17 @@ export type ReportDetail = {
   missingData: string[];
   dataChecks: string[];
   disclaimer: string | null;
+  verdict: ReportVerdict | null;
+  warnings: string[];
 };
 
 export const NUTRIENTS: { key: NutrientKey; label: string; unit: string; aliases: string[] }[] = [
   { key: "calories", label: "Năng lượng", unit: "kcal", aliases: ["năng lượng", "calories", "energy", "kcal"] },
-  { key: "carbohydrate", label: "Tinh bột (carb)", unit: "g", aliases: ["carb", "tinh bột", "glucid"] },
+  { key: "carbohydrate", label: "Tinh bột", unit: "g", aliases: ["carb", "tinh bột", "glucid"] },
   { key: "protein", label: "Đạm", unit: "g", aliases: ["protein", "đạm"] },
   { key: "fat", label: "Chất béo", unit: "g", aliases: ["chất béo", "fat", "lipid"] },
   { key: "fiber", label: "Chất xơ", unit: "g", aliases: ["xơ", "fiber", "celluloza"] },
-  { key: "sugar", label: "Đường tổng", unit: "g", aliases: ["đường", "sugar"] },
+  { key: "sugar", label: "Đường", unit: "g", aliases: ["đường", "sugar"] },
   { key: "sodium", label: "Natri", unit: "mg", aliases: ["natri", "sodium"] },
 ];
 
@@ -150,14 +157,9 @@ export function buildReportDetail(document: DocumentDetail): ReportDetail | null
     missingData: document.missing_data ?? [],
     dataChecks: document.data_checks ?? [],
     disclaimer: document.disclaimer ?? null,
+    verdict: document.verdict ?? null,
+    warnings: document.warnings ?? [],
   };
-}
-
-/** Share of the reference for the balance chart: the upper limit, or the minimum for floor-only nutrients. */
-export function referenceShare(row: NutrientRow): number | null {
-  const reference = row.max ?? row.min;
-  if (row.value === null || !reference) return null;
-  return Math.round((row.value / reference) * 100);
 }
 
 export function seasonLabel(status: SeasonStatus): string {

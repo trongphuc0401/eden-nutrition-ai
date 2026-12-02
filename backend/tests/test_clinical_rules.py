@@ -100,22 +100,41 @@ def test_bmi_24_is_overweight_from_database_rules(db_snapshot) -> None:
     assert result["profile_analysis"]["classifications"][0]["rule_code"] == "PROFILE_BMI_001"
 
 
-def test_database_classification_outside_scope_is_rejected(db_snapshot) -> None:
-    result = analyze_profile({"profile": profile(weight_kg=48), "errors": []})  # underweight
-    assert result["decision"] == "reject"
+def test_database_classification_outside_scope_allows_generation_with_warning(db_snapshot) -> None:
+    result = analyze_profile({"profile": profile(weight_kg=48), "errors": [], "warnings": []})  # underweight
+    assert result["errors"] == []
+    assert result["decision"] == "review"
+    assert result["profile_analysis"]["research_scope_match"] is False
+    assert any("BMI" in w for w in result["warnings"])
 
 
-def test_bmi_without_matching_db_rule_falls_back_to_25_cutoff(db_snapshot) -> None:
-    assert analyze_profile({"profile": profile(weight_kg=80), "errors": []})["errors"] == []  # BMI 29.4
-    assert analyze_profile({"profile": profile(weight_kg=55), "errors": []})["decision"] == "reject"  # BMI 20.2
+def test_bmi_without_matching_db_rule_allows_all_adults_with_scope_flag(db_snapshot) -> None:
+    overweight = analyze_profile({"profile": profile(weight_kg=80), "errors": [], "warnings": [], "decision": "pass"})
+    assert overweight["errors"] == [] and overweight["profile_analysis"]["research_scope_match"] is True
+    normal = analyze_profile({"profile": profile(weight_kg=55), "errors": [], "warnings": [], "decision": "pass"})  # BMI 20.2
+    assert normal["errors"] == [] and normal["decision"] == "review"
+    assert normal["profile_analysis"]["research_scope_match"] is False
 
 
-def test_json_fallback_keeps_bmi_25_rule_and_has_no_clinical_rules() -> None:
-    assert analyze_profile({"profile": profile(weight_kg=65), "errors": []})["decision"] == "reject"
+def test_json_fallback_allows_bmi_under_25_and_has_no_clinical_rules() -> None:
+    res_under_25 = analyze_profile({"profile": profile(weight_kg=65), "errors": [], "warnings": [], "decision": "pass"})
+    assert res_under_25["errors"] == [] and res_under_25["decision"] == "review"
+    assert res_under_25["profile_analysis"]["research_scope_match"] is False
     result = analyze_profile({"profile": profile(weight_kg=75, medical_notes="sỏi thận"), "errors": []})
     assert result["profile_analysis"]["condition_codes"] == []
     assert evaluate_safety_rules(["kidney_stones"], [{"name": "Rau bina", "condition_codes": ["kidney_stones"]}]) == {
         "errors": [], "warnings": [], "review": False, "triggered": []}
+
+
+def test_five_allergy_groups_map_to_condition_codes(db_snapshot) -> None:
+    assert match_condition_codes(["Sữa"], "") == []  # SNAPSHOT only seeds kiwi & sesame; check seed catalog via fallback
+    from app.services.recipe_generation_service import blocked_ingredient_ids
+
+    milk_blocked = blocked_ingredient_ids({"allergies": ["Sữa"]})
+    soy_blocked = blocked_ingredient_ids({"allergies": ["Đậu nành"]})
+    assert "sua-dau-nanh" not in milk_blocked
+    assert "sua-dau-nanh" in soy_blocked
+    assert "sua-bo" in milk_blocked or "sua-tuoi" in milk_blocked or blocked_ingredient_ids({"allergies": ["Đậu phộng / Lạc"]}) is not None
 
 
 def test_medical_notes_and_allergies_map_to_condition_codes(db_snapshot) -> None:

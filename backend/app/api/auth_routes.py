@@ -5,7 +5,7 @@ from typing import Annotated, Any
 from authlib.integrations.starlette_client import OAuth, OAuthError
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import RedirectResponse, Response
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import settings
@@ -98,13 +98,21 @@ class UserProfilePayload(BaseModel):
     gender: str = Field(min_length=1, max_length=50)
     heightCm: int = Field(validation_alias=AliasChoices("heightCm", "height_cm"), ge=100, le=250)
     weightKg: float = Field(validation_alias=AliasChoices("weightKg", "weight_kg"), gt=25, le=300)
-    hometown: str = Field(default="", max_length=255)
+    hometown: str = Field(min_length=1, max_length=255)
     allergies: list[str] = Field(default_factory=list)
     dislikes: list[str] = Field(default_factory=list)
     preferences: list[str] = Field(default_factory=list)
     notes: str = Field(default="", max_length=500)
     activityLevel: str = Field(default="light", max_length=50)
     healthRestrictionStatus: str = Field(default="unknown", max_length=20)
+
+    @field_validator("hometown")
+    @classmethod
+    def _require_hometown(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Vui lòng chọn quê quán.")
+        return cleaned
 
 
 def _raise_auth_http(error: AuthError) -> HTTPException:

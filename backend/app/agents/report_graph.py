@@ -21,7 +21,7 @@ from app.services.report_calculation_service import calculate_nutrition
 from app.services.personalization_service import describe, energy_plan, personal_thresholds, region_scope
 from app.services import report_calculation_service
 from app.services.report_data_service import reference_metadata, resolve_ingredients, slugify
-from app.services.recipe_generation_service import blocked_ingredient_ids, generate_recipe_proposal
+from app.services.recipe_generation_service import blocked_ingredient_ids, clean_rationale, generate_recipe_proposal
 from app.services.recipe_optimizer import optimize_amounts
 from app.services import report_enrichment as enrichment
 
@@ -42,10 +42,11 @@ def _profile_terms(profile: dict[str, Any], keys: tuple[str, ...]) -> list[str]:
 def validate_request(state: NutritionReportState) -> dict[str, Any]:
     request = state.get("request", {})
     ingredient_ids = request.get("ingredientIds") or request.get("ingredient_ids") or []
+    allow_suggestions = bool(request.get("allowSuggestions", True))
     profile = request.get("profile") or {}
     errors: list[str] = []
     warnings: list[str] = []
-    if not ingredient_ids:
+    if not ingredient_ids and not allow_suggestions:
         errors.append("Cần chọn ít nhất một nguyên liệu.")
     if len(ingredient_ids) > 8:
         errors.append("Report chỉ hỗ trợ tối đa 8 nguyên liệu.")
@@ -86,16 +87,26 @@ def analyze_profile(state: NutritionReportState) -> dict[str, Any]:
     age = float(profile.get("age") or 0) or None
     height_m = height_cm / 100
     bmi = round(weight_kg / (height_m * height_m), 1) if height_m > 0 else 0
+    warnings = list(state.get("warnings", []))
     in_scope, classifications = bmi_in_scope(bmi, age, height_cm, weight_kg)
     if not in_scope:
-        errors.append("Phiên bản thử nghiệm chỉ hỗ trợ người trưởng thành thừa cân hoặc béo phì.")
+        if goals == ["Quản lý cân nặng"]:
+            goals = ["Bổ sung dinh dưỡng cân bằng"]
+        warnings.append(
+            "Hồ sơ có BMI ngoài nhóm thừa cân/béo phì (BMI ≥ 23): mục tiêu năng lượng được điều chỉnh theo thể trạng; các ngưỡng chuẩn vẫn đối chiếu theo bộ tiêu chuẩn của hệ thống."
+        )
     if unsupported:
         errors.append("Hồ sơ cần chuyên gia y tế đánh giá trực tiếp: " + ", ".join(unsupported))
-    condition_codes = match_condition_codes(_profile_terms(profile, ("allergies",)), medical_notes)
+    allergies = _profile_terms(profile, ("allergies",))
+    if any("trai-cay" in slugify(term) or "rau-cu" in slugify(term) for term in allergies):
+        warnings.append(
+            "Hồ sơ có ghi dị ứng nhóm Trái cây / Rau củ: vui lòng kiểm tra lại từng nguyên liệu trong công thức trước khi sử dụng."
+        )
+    condition_codes = match_condition_codes(allergies, medical_notes)
     # Fail before generation when a user-selected ingredient is blocked for one of the matched conditions.
     safety = evaluate_safety_rules(condition_codes, state.get("selected_ingredients", []), block_only=True)
     errors.extend(error for error in safety["errors"] if error not in errors)
-    needs_review = bool(medical_notes) or restriction_status in {"yes", "unknown"}
+    needs_review = bool(medical_notes) or restriction_status in {"yes", "unknown"} or not in_scope
     return {
         "profile_analysis": {
             "goal": ", ".join(goals) or "Bổ sung dinh dưỡng cân bằng",
@@ -107,8 +118,10 @@ def analyze_profile(state: NutritionReportState) -> dict[str, Any]:
             "classifications": classifications,
             "health_restriction_status": restriction_status,
             "requires_clinical_review": bool(unsupported),
+            "research_scope_match": in_scope,
         },
         "errors": errors,
+        "warnings": list(dict.fromkeys(warnings)),
         "decision": "reject" if errors else "review" if needs_review else state.get("decision", "pass"),
     }
 
@@ -298,25 +311,27 @@ def safety_and_quality_gate(state: NutritionReportState) -> dict[str, Any]:
         # Allergen links not confirmed by an expert were inferred from names; say so instead of implying certainty.
         unreviewed = [
             item["name"] for item in state.get("recipe_draft", {}).get("ingredients", [])
-            if "unverified_condition_codes" in item
+            if not enrichment.is_plain_water(item)
+            and "unverified_condition_codes" in item
             and (item["unverified_condition_codes"] or not item.get("condition_codes"))
         ]
         if unreviewed:
             warnings.append(
-                "Thông tin dị ứng của " + ", ".join(unreviewed)
-                + " được suy luận từ tên nguyên liệu, chưa được chuyên gia xác nhận; hãy kiểm tra thành phần thực tế."
+                "Hãy xem nhãn thành phần của " + ", ".join(unreviewed)
+                + " nếu bạn dễ dị ứng: hệ thống chỉ đối chiếu theo tên nguyên liệu."
             )
     unverified_sources = [
         item["name"] for item in state.get("recipe_draft", {}).get("ingredients", [])
-        if not item.get("source_verified")
+        if not item.get("source_verified") and not enrichment.is_plain_water(item)
     ]
     if unverified_sources:
         decision = "review"
-        warnings.append("Nguồn dữ liệu chưa được xác minh cho: " + ", ".join(unverified_sources))
+        warnings.append(
+            "Số liệu dinh dưỡng của " + ", ".join(unverified_sources)
+            + " lấy từ bảng thành phần thực phẩm, chưa được chuyên gia kiểm tra lại."
+        )
     if calculation["missing_data"]:
         warnings.extend(calculation["missing_data"])
-    if decision == "review":
-        warnings.append("Một vài chất dinh dưỡng chưa đạt mức khuyến nghị; nên xem lại công thức trước khi dùng.")
     if safety["review"]:
         decision = "review"
     errors = list(state.get("errors", []))
@@ -357,26 +372,30 @@ def _compose(state: NutritionReportState, force_warning: bool) -> dict[str, Any]
     ]
     allergy_blocked = blocked_ingredient_ids({"allergies": snapshot["allergies"]}) if snapshot["allergies"] else set()
     allergens = enrichment.allergen_check(snapshot["allergies"], recipe["ingredients"][:8], allergy_blocked)
-    data_checks = enrichment.consistency_checks(calculation["totals"])
+    data_checks = [*calculation.get("corrections", []), *enrichment.consistency_checks(calculation["totals"])]
     if data_checks:
         decision = "review"
-        warnings = [*warnings, *data_checks]
     plan = analysis.get("energy_plan")
+    ranges = enrichment.reference_ranges(calculation["totals"], plan)
+    findings = enrichment.range_findings(calculation["totals"], ranges)
+    fit = enrichment.personal_fit_score(
+        calculation["thresholds"], len(allergens["conflicts"]), calculation["coverage"], findings, len(data_checks),
+    )
+    verdict = enrichment.verdict(fit["value"], allergens["conflicts"], findings, data_checks, calculation["ingredients"])
+    if verdict["level"] != "good":
+        decision = "review"
     scores = {
-        "personal_fit": enrichment.personal_fit_score(
-            calculation["thresholds"], len(allergens["conflicts"]), calculation["coverage"],
-            calculation["totals"].get("calories"), plan,
-        ),
+        "personal_fit": fit,
         "seasonal": enrichment.seasonal_score(
             [(float(item["amount"]), item["season"]["status"]) for item in ingredients]
         ),
         "season_month": month,
     }
     unique_sources = []
-    for item in ingredients:
-        source = item.get("source_label") or "Chưa có nguồn"
-        if item.get("source"):
-            source = f"{source}: {item['source']}"
+    for item in recipe["ingredients"][:8]:
+        if enrichment.is_plain_water(item):
+            continue
+        source = enrichment.source_text(item.get("source_label"), item.get("source"))
         if source not in unique_sources:
             unique_sources.append(source)
     adjustment = state.get("execution_metadata", {}).get("recipe_adjustment") or {}
@@ -399,10 +418,13 @@ def _compose(state: NutritionReportState, force_warning: bool) -> dict[str, Any]
         + "Công thức được tính theo mỗi khẩu phần từ định lượng và dữ liệu dinh dưỡng trên 100 g. "
         f"Đã có số liệu cho {calculation['coverage'] * 100:.0f}% các chất cần tính của nguyên liệu. "
         + adjustment_note
-        + ("Có vài điểm nên xem lại, chi tiết ở trang phân tích." if decision == "review" else "Các chất dinh dưỡng đều đạt mức khuyến nghị.")
+        + ("Các chất dinh dưỡng chính đều ở mức nên có." if verdict["level"] == "good" else "Xem phần Kết luận ở trang 1 để biết nên chỉnh gì.")
     )
+    # The AI text may only talk about this recipe: a sentence naming an ingredient outside it is dropped.
+    recipe_ids = [item["ingredient_id"] for item in recipe["ingredients"]]
+    rationale = clean_rationale(recipe.get("ai_summary") or "", recipe_ids, [item["name"] for item in recipe["ingredients"]])
     # the AI rationale is trimmed first so the calculated facts (and adjustment note) always fit in 650 chars
-    ai_summary = _trim_to_sentence(recipe.get("ai_summary") or "", 650 - len(details) - 1)
+    ai_summary = _trim_to_sentence(rationale, 650 - len(details) - 1)
     summary = (ai_summary + " " if ai_summary else "") + details
     document = NutritionReportDocument(
         report_id=state["report_id"],
@@ -414,7 +436,9 @@ def _compose(state: NutritionReportState, force_warning: bool) -> dict[str, Any]
         preparation_steps=recipe["steps"][:6],
         usage=recipe["usage"],
         substitutions=recipe["substitutions"],
-        warning=" ".join(warnings) if warnings else "Không phát hiện xung đột dị ứng từ hồ sơ đã nhập.",
+        warning=(" ".join(warnings) if warnings else "Không phát hiện xung đột dị ứng từ hồ sơ đã nhập.")[:800],
+        warnings=[_short_sentence(item) for item in dict.fromkeys(warnings)][:8],
+        verdict=verdict,
         summary=summary[:650],
         totals=calculation["totals"],
         recipe_totals=calculation["recipe_totals"],
@@ -432,7 +456,7 @@ def _compose(state: NutritionReportState, force_warning: bool) -> dict[str, Any]
         prep_minutes=recipe.get("prep_minutes"),
         serving_ml=enrichment.serving_ml(recipe["ingredients"], recipe["servings"]),
         meal_context="Bữa phụ",
-        reference_ranges=enrichment.reference_ranges(calculation["totals"], plan),
+        reference_ranges=ranges,
         data_checks=data_checks[:5],
         ai_metadata={
             key: state.get("execution_metadata", {}).get(key)
@@ -440,6 +464,10 @@ def _compose(state: NutritionReportState, force_warning: bool) -> dict[str, Any]
         },
     )
     return {"report_document": document.model_dump(mode="json"), "decision": decision}
+
+
+def _short_sentence(text: str, limit: int = 220) -> str:
+    return _trim_to_sentence(text, limit) or text[:limit]
 
 
 def _trim_to_sentence(text: str, limit: int) -> str:

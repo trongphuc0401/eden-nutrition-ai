@@ -22,9 +22,12 @@ from app.services.report_data_service import condition_keywords, load_ingredient
 PROMPT_VERSION = "report-recipe-v1"
 ALLERGEN_ALIASES = {
     "soy": {"soy", "soya", "dau-nanh", "đậu nành", "sua-dau-nanh", "sữa đậu nành"},
-    "milk": {"milk", "dairy", "sua-bo", "sữa bò", "lactose"},
-    "peanut": {"peanut", "lac", "lạc", "dau-phong", "đậu phộng"},
-    "tree_nuts": {"tree-nuts", "hat-cay", "hạt cây", "almond", "hanh-nhan", "hạnh nhân"},
+    "milk": {"milk", "dairy", "sua", "sua-bo", "sữa", "sữa bò", "lactose"},
+    "peanut": {"peanut", "lac", "lạc", "dau-phong", "đậu phộng", "dau-phong-lac"},
+    "tree_nuts": {
+        "tree-nuts", "hat-cay", "hạt cây", "hat-vo-cung", "hat-cay-hat-vo-cung",
+        "almond", "hanh-nhan", "hạnh nhân",
+    },
 }
 
 
@@ -74,25 +77,142 @@ def blocked_ingredient_ids(profile: dict[str, Any]) -> set[str]:
     return blocked
 
 
-def _mock_proposal(selected: list[dict[str, Any]], servings: int) -> RecipeProposal:
+# Generic words that name an ingredient family; the AI rationale must not mention one the recipe does not contain
+# ("Sử dụng lượng sữa bò tươi vừa phải" in a guava-banana smoothie). Checked on whole slug words.
+INGREDIENT_FAMILIES = ("sua", "sua-chua", "mat-ong", "yen-mach", "hat-chia")
+
+
+def foreign_mentions(text: str, recipe_ids: list[str] | set[str], families: bool = False) -> list[str]:
+    """Catalog ingredients (and, with families=True, ingredient families) named in `text` but not in the recipe."""
+    if not text.strip():
+        return []
+    canonical = {item["ingredient_id"]: item for item in load_ingredient_index().values()}
+    ids = set(recipe_ids)
+    text_slug = "-" + slugify(text) + "-"
+    recipe_names = ["-" + slugify(canonical[i]["name"]) + "-" for i in ids if i in canonical]
+    found: list[str] = []
+    for ingredient_id, item in canonical.items():
+        if ingredient_id in ids:
+            continue
+        name_slug = slugify(item["name"])
+        # "chuối" is fine when the recipe has "Chuối tiêu": the short name is part of a recipe name
+        if len(name_slug) < 3 or any(f"-{name_slug}-" in name for name in recipe_names):
+            continue
+        if f"-{name_slug}-" in text_slug:
+            found.append(ingredient_id)
+    for family in INGREDIENT_FAMILIES if families else ():
+        if f"-{family}-" in text_slug and not any(f"-{family}-" in name for name in recipe_names):
+            found.append(family)
+    return list(dict.fromkeys(found))
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+
+
+def clean_rationale(text: str, recipe_ids: list[str] | set[str], recipe_names: list[str]) -> str:
+    """Drop every sentence that names an ingredient outside the recipe; never return an empty rationale."""
+    kept = [sentence for sentence in _SENTENCE_END.split(text.strip()) if sentence and not foreign_mentions(sentence, recipe_ids, families=True)]
+    if kept:
+        return " ".join(kept)
+    names = ", ".join(recipe_names[:4]) or "các nguyên liệu đã chọn"
+    return f"Công thức dùng {names}, định lượng được tính theo mục tiêu năng lượng cá nhân."
+
+
+def recommend_ingredients(
+    profile: dict[str, Any],
+    *,
+    limit: int = 4,
+    exclude_ids: set[str] | list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Deterministically pick safe, seasonal, taste-aligned ingredients when the user hasn't chosen any."""
+    from app.services.clinical_rule_service import clinically_blocked_ids, match_condition_codes
+
+    allergies = [str(x) for x in (profile.get("allergies") or []) if str(x).strip()]
+    notes = str(profile.get("medical_notes") or profile.get("notes") or "")
+    blocked = blocked_ingredient_ids(profile) | set(exclude_ids or ()) | clinically_blocked_ids(
+        match_condition_codes(allergies, notes)
+    )
+    month = datetime.now().month
+    scope = region_scope(profile.get("hometown"))
+    prefs = [slugify(str(p)) for p in (profile.get("preferred_food_types") or profile.get("preferences") or []) if str(p).strip()]
+    pref_set = set(prefs)
+
+    def _score(item: dict[str, Any]) -> tuple[int, int, str]:
+        per_100g = item.get("per_100g") or {}
+        known = sum(v is not None for v in per_100g.values())
+        score = known * 2
+        slug = item["ingredient_id"]
+        name_slug = slugify(item.get("name") or "")
+        if slug in pref_set or name_slug in pref_set:
+            score += 50
+        months = months_for(item, scope)
+        if months and month in months:
+            score += 6
+        sugar = per_100g.get("sugar")
+        fat = per_100g.get("fat")
+        if ("it-ngot" in pref_set or "it-duong" in pref_set or "chua-nhe" in pref_set) and sugar is not None:
+            score += 4 if sugar <= 9 else -2
+        if ("ngot-diu" in pref_set or "ngot" in pref_set) and sugar is not None:
+            score += 4 if 6 <= sugar <= 16 else 0
+        if "it-beo" in pref_set and fat is not None:
+            score += 4 if fat <= 1.5 else -3
+        if "beo-nhe" in pref_set and fat is not None:
+            score += 4 if fat >= 1.5 else 0
+        if "thanh-mat" in pref_set and any(k in slug for k in ("dua-chuot", "thanh-long", "buoi", "cam", "oi", "dua-hau", "can-tay")):
+            score += 5
+        return (score, 1 if item.get("category") == "fruit" else 0, item["name"])
+
+    candidates = [
+        item for item in _canonical_catalog()
+        if item["ingredient_id"] not in blocked and any(v is not None for v in (item.get("per_100g") or {}).values())
+    ]
+    candidates.sort(key=_score, reverse=True)
+    fruits = [item for item in candidates if item.get("category", "fruit") == "fruit"]
+    supports = [item for item in candidates if item.get("category", "fruit") != "fruit"]
+
+    chosen: list[dict[str, Any]] = []
+    chosen_ids: set[str] = set()
+    for item in fruits[:2]:
+        chosen.append(item)
+        chosen_ids.add(item["ingredient_id"])
+    for item in supports[: max(0, limit - len(chosen))]:
+        if item["ingredient_id"] not in chosen_ids:
+            chosen.append(item)
+            chosen_ids.add(item["ingredient_id"])
+    for item in candidates:
+        if len(chosen) >= limit:
+            break
+        if item["ingredient_id"] not in chosen_ids:
+            chosen.append(item)
+            chosen_ids.add(item["ingredient_id"])
+    return chosen[:limit]
+
+
+def _mock_proposal(selected: list[dict[str, Any]], servings: int, profile: dict[str, Any] | None = None) -> RecipeProposal:
+    auto_suggested = not selected
+    source_items = selected or recommend_ingredients(profile or {}, limit=3)
     ingredients = []
-    for item in selected:
-        amount, unit = default_amount(item, len(selected))
+    for item in source_items:
+        amount, unit = default_amount(item, len(source_items))
         ingredients.append(
             {
                 "ingredient_id": item["ingredient_id"],
                 "amount": amount * servings,
                 "unit": unit,
-                "reason": "Nguyên liệu người dùng đã chọn; định lượng thử nghiệm cần được đánh giá.",
+                "reason": (
+                    "AI tự đề xuất phù hợp với hồ sơ và chuẩn dinh dưỡng."
+                    if auto_suggested
+                    else "Nguyên liệu người dùng đã chọn; định lượng thử nghiệm cần được đánh giá."
+                ),
             }
         )
-    names = " – ".join(item["name"] for item in selected[:2])
+    names = " – ".join(item["name"] for item in source_items[:2])
     return RecipeProposal.model_validate(
         {
             "version": 1,
             "title": f"Sinh tố {names}"[:90],
             "ingredients": ingredients,
-            "suggested_ingredient_ids": [],
+            "suggested_ingredient_ids": [item["ingredient_id"] for item in source_items] if auto_suggested else [],
             "omitted_selected": [],
             "steps": [
                 "Rửa sạch nguyên liệu tươi và loại bỏ phần không ăn được.",
@@ -156,17 +276,30 @@ def _prompt(
         "clarification_needed": [],
         "unable_reason": None,
     }
+    height_cm = float(profile.get("height_cm") or profile.get("heightCm") or 0)
+    weight_kg = float(profile.get("weight_kg") or profile.get("weightKg") or 0)
+    bmi_val = (weight_kg / ((height_cm / 100) ** 2)) if height_cm > 0 and weight_kg > 0 else 25.0
+    intro = (
+        "Bạn đề xuất công thức sinh tố bữa phụ cho người trưởng thành thừa cân hoặc béo phì."
+        if bmi_val >= 23
+        else "Bạn đề xuất công thức sinh tố bữa phụ cân bằng dinh dưỡng phù hợp với hồ sơ người dùng."
+    )
     return "\n".join(
         [
-            "Bạn đề xuất công thức sinh tố bữa phụ cho người trưởng thành thừa cân hoặc béo phì.",
+            intro,
             "Chỉ dùng ingredient_id có trong catalog. Không tự tính hoặc viết calories/macro.",
             "Mỗi nguyên liệu chỉ dùng đơn vị nằm trong 'units' của catalog (chất lỏng không có mật độ phải cân bằng g).",
             "Không dùng nguyên liệu bị chặn. Tổng tối đa 8 nguyên liệu; lượng là toàn bộ công thức.",
             "Nếu input không đủ hoặc không thể tạo công thức hợp lệ, điền unable_reason.",
             f"Có thể đề nghị bổ sung: {allow_suggestions}. Mọi ID bổ sung phải có trong suggested_ingredient_ids.",
+            *(
+                ["Người dùng chưa chọn nguyên liệu sẵn: hãy tự chọn 3–4 nguyên liệu phù hợp nhất với hồ sơ, khẩu vị, mùa vụ và chuẩn dinh dưỡng (toàn bộ ID đưa vào suggested_ingredient_ids)."]
+                if not selected_ids
+                else []
+            ),
             f"Số khẩu phần: {servings}",
             *([f"Mục tiêu năng lượng cá nhân: {describe(plan)} Chọn định lượng hướng tới khoảng này."] if plan else []),
-            "Ưu tiên nguyên liệu in_season=true (đúng mùa tại vùng của người dùng) và nhóm thực phẩm người dùng ưa thích.",
+            "Ưu tiên nguyên liệu in_season=true (đúng mùa tại vùng của người dùng), khẩu vị và nguyên liệu người dùng ưa thích.",
             f"Hồ sơ tối thiểu hóa dữ liệu: {json.dumps(profile, ensure_ascii=False)}",
             f"Nguyên liệu đã chọn: {json.dumps(selected_ids, ensure_ascii=False)}",
             f"ID bị chặn/từ chối: {json.dumps(sorted(blocked.union(rejected_ids)), ensure_ascii=False)}",
@@ -354,7 +487,9 @@ def _repair_mechanical(
     if not merged:
         return proposal  # nothing usable left: let the validator report it and ask the model again
     steps = [STEP_AMOUNT.sub("", step).strip() or step for step in proposal.steps]
-    repaired = proposal.model_copy(update={"ingredients": list(merged.values()), "steps": steps})
+    names = [canonical[i]["name"] for i in merged]
+    rationale = clean_rationale(proposal.rationale, set(merged), names)[:500]
+    repaired = proposal.model_copy(update={"ingredients": list(merged.values()), "steps": steps, "rationale": rationale})
     return _sync_suggestions(repaired, selected_ids)
 
 
@@ -398,17 +533,10 @@ def validate_proposal(
         errors.append(f"tối đa {MAX_SUGGESTED_INGREDIENTS} nguyên liệu bổ sung ngoài lựa chọn của người dùng")
     if set(proposal.suggested_ingredient_ids).intersection(blocked):
         errors.append("đề nghị bổ sung chứa nguyên liệu bị chặn")
-    step_text = "-" + slugify(" ".join(proposal.steps)) + "-"
-    recipe_names = [slugify(canonical[i]["name"]) for i in ids if i in canonical]
-    for ingredient_id, item in canonical.items():
-        if ingredient_id in ids:
-            continue
-        name_slug = slugify(item["name"])
-        # "chuối" in a step is fine when the recipe has "Chuối tiêu": the short name is part of a recipe name
-        if any(f"-{name_slug}-" in f"-{recipe_name}-" for recipe_name in recipe_names):
-            continue
-        if len(name_slug) >= 3 and f"-{name_slug}-" in step_text:
-            errors.append(f"hướng dẫn nhắc nguyên liệu ngoài công thức: {ingredient_id}")
+    for ingredient_id in foreign_mentions(" ".join(proposal.steps), ids):
+        errors.append(f"hướng dẫn nhắc nguyên liệu ngoài công thức: {ingredient_id}")
+    for ingredient_id in foreign_mentions(proposal.rationale, ids, families=True):
+        errors.append(f"phần giải thích nhắc nguyên liệu ngoài công thức: {ingredient_id}")
     if re.search(r"\b\d+(?:[.,]\d+)?\s*(?:g|gram|ml)\b", " ".join(proposal.steps), flags=re.IGNORECASE):
         errors.append("hướng dẫn không được lặp lại định lượng; dùng bảng nguyên liệu làm nguồn duy nhất")
     return list(dict.fromkeys(errors))
@@ -426,7 +554,7 @@ def generate_recipe_proposal(
 ) -> tuple[RecipeProposal, dict[str, Any]]:
     mode = settings.report_recipe_mode.strip().lower()
     if mode == "mock":
-        proposal = _mock_proposal(selected, servings)
+        proposal = _mock_proposal(selected, servings, profile)
         return proposal, {"mode": "mock", "usage": {}, "repairs": 0}
     if mode not in {"zai", "openai", "auto"}:
         raise RecipeGenerationError(f"REPORT_RECIPE_MODE không được hỗ trợ: {settings.report_recipe_mode}")

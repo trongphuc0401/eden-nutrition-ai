@@ -30,11 +30,14 @@ export function ContextPanelBody({ profile, selected, openSelector, createReport
         <p className="mb-2 flex items-center gap-1 text-xs text-muted"><Icon name="mapPin" className="size-3.5" />{profile.hometown} · Tháng {new Date().getMonth() + 1}</p>
         {selected.length ? (
           <ul className="flex flex-wrap gap-1.5">{selected.map((item) => <li key={item.id} className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-card py-1 pl-1 pr-2 text-sm"><IngredientAvatar ingredient={item} size="sm" />{item.name}</li>)}</ul>
-        ) : <p className="text-sm text-muted">Chưa chọn nguyên liệu nào.</p>}
+        ) : <p className="text-sm text-muted">Chưa chọn nguyên liệu — AI có thể tự đề xuất theo hồ sơ của bạn.</p>}
         <div className="mt-3 flex flex-col gap-2">
           {selected.length > 0
             ? <Button size="sm" className="w-full" onClick={createReport} disabled={busy}>Tạo báo cáo với nguyên liệu này</Button>
-            : <Button size="sm" className="w-full" onClick={openSelector}>Mở danh mục nguyên liệu</Button>}
+            : <>
+              <Button size="sm" variant="primary" className="w-full" onClick={createReport} disabled={busy}>AI tự đề xuất công thức</Button>
+              <Button size="sm" className="w-full" onClick={openSelector}>Mở danh mục nguyên liệu</Button>
+            </>}
         </div>
       </Section>
       {reportModel?.list && reportModel.value && (
@@ -53,10 +56,11 @@ export function ContextPanelBody({ profile, selected, openSelector, createReport
       )}
       <Section title="Lưu ý khác">
         <ul className="flex flex-wrap gap-1.5">
-          {profile.allergies.map((item) => <li key={item} className="rounded-lg border border-coral-line bg-card px-2 py-1 text-sm text-coral-strong">Dị ứng: {item}</li>)}
-          {profile.dislikes.map((item) => <li key={item} className="rounded-lg border border-line bg-card px-2 py-1 text-sm text-muted">Không thích: {item}</li>)}
+          {profile.allergies.map((item) => <li key={`a-${item}`} className="rounded-lg border border-coral-line bg-card px-2 py-1 text-sm text-coral-strong">Dị ứng: {item}</li>)}
+          {profile.preferences.map((item) => <li key={`p-${item}`} className="rounded-lg border border-peach bg-orange-soft px-2 py-1 text-sm text-action">Ưa thích: {item}</li>)}
+          {profile.dislikes.map((item) => <li key={`d-${item}`} className="rounded-lg border border-line bg-card px-2 py-1 text-sm text-muted">Không thích: {item}</li>)}
         </ul>
-        {!profile.allergies.length && !profile.dislikes.length && <p className="text-sm text-muted">Không có lưu ý đặc biệt.</p>}
+        {!profile.allergies.length && !profile.preferences.length && !profile.dislikes.length && <p className="text-sm text-muted">Không có lưu ý đặc biệt.</p>}
       </Section>
     </div>
   );

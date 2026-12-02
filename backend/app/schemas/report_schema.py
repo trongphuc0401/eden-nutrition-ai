@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.schemas.profile_schema import ProfileInput
 
@@ -45,7 +45,7 @@ class ReportConfirmationRequest(BaseModel):
 
 class ReportRequest(BaseModel):
     profile: ProfileInput
-    ingredientIds: list[str] = Field(min_length=1, max_length=8)
+    ingredientIds: list[str] = Field(default_factory=list, max_length=8)
     servings: int = Field(default=1, ge=1, le=4)
     prompt: str = Field(default="", max_length=500)
     locale: str = Field(default="vi-VN", pattern=r"^vi(?:-|$)")
@@ -55,6 +55,12 @@ class ReportRequest(BaseModel):
     model: str | None = Field(default=None, max_length=64)
 
     model_config = {"populate_by_name": True}
+
+    @model_validator(mode="after")
+    def _require_ingredients_or_suggestions(self) -> "ReportRequest":
+        if not self.ingredientIds and not self.allowSuggestions:
+            raise ValueError("Cần chọn ít nhất một nguyên liệu hoặc bật tự đề xuất.")
+        return self
 
 
 SeasonStatus = Literal["in_season", "year_round", "out_of_season", "not_seasonal", "unknown"]
@@ -117,6 +123,14 @@ class PrepStep(BaseModel):
     kind: str = "other"
 
 
+class ReportVerdict(BaseModel):
+    """The first thing a user reads: can I drink this, why, and what to change."""
+    level: Literal["good", "adjust", "avoid"]
+    label: str = Field(max_length=60)
+    reasons: list[str] = Field(default_factory=list, max_length=3)
+    suggestions: list[str] = Field(default_factory=list, max_length=3)
+
+
 class ReferenceRange(BaseModel):
     nutrient: str
     unit: str
@@ -168,6 +182,8 @@ class NutritionReportDocument(BaseModel):
     usage: str = Field(max_length=380)
     substitutions: str = Field(default="", max_length=300)
     warning: str = Field(default="", max_length=800)
+    warnings: list[str] = Field(default_factory=list, max_length=8)
+    verdict: ReportVerdict | None = None
     summary: str = Field(max_length=650)
     totals: NutritionTotals
     recipe_totals: NutritionTotals | None = None

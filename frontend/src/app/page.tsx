@@ -197,9 +197,12 @@ export default function Home() {
   const onStep = (step: number) => dispatchGeneration({ type: "STEP", step });
   const begin = async (prompt = "", ids?: string[]) => {
     const chosen = ids ?? selectedIds;
-    if (!inScope(profile)) { dispatchGeneration({ type: "BLOCK", message: "Hồ sơ chưa thuộc phạm vi thử nghiệm." }); openToast("Hồ sơ hiện ngoài phạm vi thử nghiệm (BMI ≥ 23).", "error"); return; }
-    if (!chosen.some((id) => catalog.find((item) => item.id === id)?.kind === "fruit")) { setShowPicker(true); openToast("Chọn ít nhất một loại trái cây trước khi tạo.", "error"); return; }
-    const parsed = generationInputSchema.safeParse({ profile, ingredientIds: chosen, prompt: prompt || undefined, model: reportModel ?? undefined });
+    if (!profile.hometown.trim()) {
+      go("profile");
+      openToast("Vui lòng chọn quê quán (bắt buộc) trong hồ sơ trước khi tạo công thức.", "error");
+      return;
+    }
+    const parsed = generationInputSchema.safeParse({ profile, ingredientIds: chosen, allowSuggestions: true, prompt: prompt || undefined, model: reportModel ?? undefined });
     if (!parsed.success) { openToast(parsed.error.issues[0]?.message ?? "Yêu cầu chưa hợp lệ.", "error"); return; }
     setContextOpen(false);
     await runWorkflow((signal) => generateReport(parsed.data, onStep, signal), "Không thể tạo báo cáo.");
@@ -238,6 +241,13 @@ export default function Home() {
   };
   const saveProfile = async (next: Profile) => {
     setProfile(next); persistProfile(next, user?.id); markProfileCompleted(user?.id);
+    if (selectedIds.length === 0 && next.preferences.length > 0 && catalog.length > 0) {
+      const favoriteIds = catalog
+        .filter((item) => next.preferences.includes(item.name) && !next.dislikes.includes(item.name))
+        .slice(0, 4)
+        .map((item) => item.id);
+      if (favoriteIds.length > 0) setSelectedIds(favoriteIds);
+    }
     if (user && user.id !== "local-dev") {
       try { await saveRemoteProfile(next); }
       catch { go("workspace"); openToast("Đã lưu hồ sơ trên thiết bị, chưa đồng bộ được lên máy chủ."); return; }
@@ -277,7 +287,7 @@ export default function Home() {
     <section className="flex min-h-full min-w-0 flex-1 flex-col">
       <div className="flex-1 space-y-6 pb-4">
         {chat.messages.length === 0 && !currentReport && status === "idle"
-          ? <EmptyWorkspace selectIngredients={() => setShowPicker(true)} start={() => void begin()} blocked={!inScope(profile)} reportModel={reportModelChoice} />
+          ? <EmptyWorkspace selectIngredients={() => setShowPicker(true)} start={() => void begin()} outsideScope={!inScope(profile)} hasSelected={selected.length > 0} reportModel={reportModelChoice} />
           : <>
             {chat.messages.length > 0 && <ChatThread messages={chat.messages} onAction={handleChatAction} onRetry={(prompt) => void chat.send(prompt)} onCopy={copyText} busy={busy} />}
             {status === "generating" && <div ref={reportSectionRef}><Processing current={generation.activeStep} hometown={profile.hometown} onStop={stopGeneration} /></div>}
@@ -324,7 +334,7 @@ export default function Home() {
   );
 
   const content = view === "onboarding" || view === "profile"
-    ? <div className="min-w-0 flex-1"><ProfileForm key={`${view}-${user?.id ?? "anon"}`} profile={profile} save={(next) => void saveProfile(next)} cancel={() => go("workspace")} onboarding={view === "onboarding"} /></div>
+    ? <div className="min-w-0 flex-1"><ProfileForm key={`${view}-${user?.id ?? "anon"}`} profile={profile} save={(next) => void saveProfile(next)} cancel={() => go("workspace")} onboarding={view === "onboarding"} catalog={catalog} catalogStatus={catalogStatus} onRetryCatalog={retryCatalog} /></div>
     : view === "history" ? <LibraryView kind="history" reports={[...reports].reverse()} onOpen={openReport} onStart={() => go("workspace")} />
       : view === "saved" ? <LibraryView kind="saved" reports={reports.filter((entry) => entry.saved)} onOpen={openReport} onStart={() => go("workspace")} />
         : workspace;

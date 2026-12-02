@@ -84,8 +84,20 @@ def energy_plan(profile: dict[str, Any]) -> dict[str, Any] | None:
         activity = DEFAULT_ACTIVITY
         assumptions.append("Chưa khai báo mức vận động: tạm tính theo mức vận động nhẹ.")
     tdee = bmr * ACTIVITY_FACTORS[activity]
+    bmi_val = weight / ((height / 100) ** 2)
     floor = 1200 if female else 1500
-    daily = max(tdee - DEFICIT_KCAL, floor)
+    if bmi_val >= 23:
+        daily = max(tdee - DEFICIT_KCAL, floor)
+        goal_phrase = "để giảm cân"
+        method = "Mifflin-St Jeor; mục tiêu giảm cân = TDEE - 500 kcal; bữa phụ 10-15%"
+    elif bmi_val >= 18.5:
+        daily = max(tdee, floor)
+        goal_phrase = "để duy trì cân nặng"
+        method = "Mifflin-St Jeor; mục tiêu duy trì = TDEE; bữa phụ 10-15%"
+    else:
+        daily = max(tdee + 300, floor)
+        goal_phrase = "để bổ sung năng lượng"
+        method = "Mifflin-St Jeor; mục tiêu tăng năng lượng = TDEE + 300 kcal; bữa phụ 10-15%"
     low, high = round(daily * SNACK_SHARE[0]), round(daily * SNACK_SHARE[1])
     return {
         "bmr_kcal": round(bmr),
@@ -95,7 +107,8 @@ def energy_plan(profile: dict[str, Any]) -> dict[str, Any] | None:
         "daily_target_kcal": round(daily),
         "smoothie_kcal_min": low,
         "smoothie_kcal_max": high,
-        "method": "Mifflin-St Jeor; mục tiêu giảm cân = TDEE - 500 kcal; bữa phụ 10-15%",
+        "goal_phrase": goal_phrase,
+        "method": method,
         "assumptions": assumptions,
     }
 
@@ -123,7 +136,8 @@ def personal_thresholds(thresholds: list[dict[str, Any]], plan: dict[str, Any] |
 def describe(plan: dict[str, Any] | None) -> str:
     if not plan:
         return ""
+    goal_phrase = plan.get("goal_phrase") or "để giảm cân"
     return (
-        f"Nhu cầu ước tính khoảng {plan['daily_target_kcal']} kcal/ngày để giảm cân ({plan['activity_label']}), "
+        f"Nhu cầu ước tính khoảng {plan['daily_target_kcal']} kcal/ngày {goal_phrase} ({plan['activity_label']}), "
         f"nên mỗi ly nhắm {plan['smoothie_kcal_min']}–{plan['smoothie_kcal_max']} kcal."
     )

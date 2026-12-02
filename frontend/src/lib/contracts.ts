@@ -18,11 +18,15 @@ export type ProfileInput = z.infer<typeof profileSchema>;
 
 export const generationInputSchema = z.object({
   profile: profileSchema,
-  ingredientIds: z.array(z.string()).min(1, "Hãy chọn ít nhất một nguyên liệu"),
+  ingredientIds: z.array(z.string()).max(8),
+  allowSuggestions: z.boolean().optional(),
   prompt: z.string().max(500, "Yêu cầu tối đa 500 ký tự").optional(),
   servings: z.number().int().min(1).max(4).default(1),
   locale: z.literal("vi-VN").default("vi-VN"),
   model: z.string().max(64).optional(),
+}).refine((data) => data.ingredientIds.length > 0 || Boolean(data.allowSuggestions), {
+  message: "Hãy chọn ít nhất một nguyên liệu",
+  path: ["ingredientIds"],
 });
 
 export type GenerationInput = z.infer<typeof generationInputSchema>;

@@ -209,9 +209,11 @@ def _seasonal_answer(intent: Intent, message: str, profile: dict[str, Any], cata
 
 def _create_recipe(intent: Intent, message: str, profile: dict[str, Any], catalog: set[str], selected_ids: list[str],
                    check: dict[str, Any], ids: list[str], facts_payload: dict[str, Any]) -> Answer:
-    """Named ingredients first, else what the user picked in the catalog; anything the profile rules out is
-    explained instead of silently dropped."""
+    """Named ingredients first, else what the user picked in the catalog, else AI-recommended ingredients
+    matching the user's profile and nutrition standards; anything the profile rules out is explained."""
     from app.services.chat.tools import _canonical
+    from app.services.personalization_service import energy_plan
+    from app.services.recipe_generation_service import recommend_ingredients
 
     items = _canonical()
     reasons = {item["ingredient_id"]: item["reason"] for item in check["blocked"]}
@@ -224,27 +226,59 @@ def _create_recipe(intent: Intent, message: str, profile: dict[str, Any], catalo
     used_selection = not wanted
     if used_selection:
         wanted = [i for i in picked if i not in reasons]
-    action = _report_action(wanted, message, catalog, "Tạo report PDF từ yêu cầu này")
+
+    auto_recommended = False
+    if not wanted and not ids and not picked:
+        recommended = recommend_ingredients(profile, limit=3)
+        wanted = [item["ingredient_id"] for item in recommended if item["ingredient_id"] in catalog]
+        if wanted:
+            auto_recommended = True
+            check = {**check, "energy_plan": check.get("energy_plan") or energy_plan(profile)}
+
+    action = _report_action(
+        wanted,
+        message,
+        catalog,
+        "Tạo công thức & report PDF đề xuất" if auto_recommended else "Tạo report PDF từ yêu cầu này",
+    )
     excluded = [f"{items[i]['name']} (bạn ghi {reason})" for i, reason in reasons.items() if i in items and (i in ids or i in picked)]
     if not action:
         lines = []
         if excluded:
             lines.append(f"Mình chưa tạo được công thức vì {', '.join(excluded)} không phù hợp với hồ sơ của bạn.")
+            fallback_recs = [item for item in recommend_ingredients(profile, limit=3, exclude_ids=set(reasons)) if item["ingredient_id"] in catalog]
+            if fallback_recs:
+                rec_ids = [item["ingredient_id"] for item in fallback_recs]
+                rec_names = ", ".join(item["name"] for item in fallback_recs)
+                lines.append(f"Mình gợi ý thay bằng bộ nguyên liệu phù hợp hồ sơ của bạn: **{rec_names}**.")
+                return Answer(
+                    "\n".join(lines),
+                    actions=[
+                        {"type": "open_picker", "label": "Chọn nguyên liệu khác"},
+                        {"type": "create_report", "label": "Tạo công thức từ gợi ý an toàn", "ingredient_ids": rec_ids, "prompt": message[:500]},
+                    ],
+                    ingredient_ids=rec_ids,
+                    facts=facts_payload,
+                )
         lines.append("Hãy chọn trái cây khác trong danh mục (nút “Chọn nguyên liệu”) hoặc nêu tên, ví dụ “Tạo sinh tố từ ổi và cam”."
                      if excluded else
-                     "Mình chưa biết dùng nguyên liệu nào. Hãy chọn trái cây trong danh mục (nút “Chọn nguyên liệu”) hoặc nêu tên, "
-                     "ví dụ “Tạo sinh tố từ ổi và cam”.")
+                     "Mình chưa tìm thấy nguyên liệu phù hợp trong danh mục hiện tại. Hãy chọn trong “Chọn nguyên liệu” hoặc nêu tên cụ thể.")
         return Answer("\n".join(lines), actions=[{"type": "open_picker", "label": "Chọn nguyên liệu"}], ingredient_ids=ids, facts=facts_payload)
     names = [items[i]["name"] for i in action[0]["ingredient_ids"] if i in items]
-    source = "các nguyên liệu bạn đã chọn" if used_selection else "yêu cầu của bạn"
-    lines = [f"Mình sẽ tạo công thức và báo cáo PDF từ {source}: **{', '.join(names)}**."]
+    if auto_recommended:
+        lines = [f"Bạn chưa chọn nguyên liệu cụ thể, nên mình tự đề xuất bộ nguyên liệu phù hợp hồ sơ và chuẩn dinh dưỡng của bạn: **{', '.join(names)}**."]
+        actions = [{"type": "open_picker", "label": "Chọn nguyên liệu khác"}, *action]
+    else:
+        source = "các nguyên liệu bạn đã chọn" if used_selection else "yêu cầu của bạn"
+        lines = [f"Mình sẽ tạo công thức và báo cáo PDF từ {source}: **{', '.join(names)}**."]
+        actions = action
     if excluded:
         lines.append(f"Đã bỏ {', '.join(excluded)}.")
     plan = describe(check.get("energy_plan"))
     if plan:
         lines.append(plan)
     lines.append("Bấm nút bên dưới để bắt đầu: AI sẽ kiểm tra dị ứng, tính dinh dưỡng theo dữ liệu và điều chỉnh định lượng trước khi xuất PDF.")
-    return Answer("\n".join(lines), actions=action, ingredient_ids=action[0]["ingredient_ids"], facts=facts_payload)
+    return Answer("\n".join(lines), actions=actions, ingredient_ids=action[0]["ingredient_ids"], facts=facts_payload)
 
 
 def _suitability(all_facts: list[dict[str, Any]], check: dict[str, Any]) -> list[str]:
