@@ -21,5 +21,6 @@ COPY scripts ./scripts
 
 RUN mkdir -p /var/data/pdf
 
-# One worker: the report job queue runs in-process (state is persisted to Postgres).
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --workers 1 --proxy-headers --forwarded-allow-ips='*'"]
+# Migrations run at start too (idempotent), so the schema is current even where Render's pre-deploy step
+# is not configured. One worker: in inline mode the report job queue runs in-process.
+CMD ["sh", "-c", "python scripts/migrate.py --keep-going; uvicorn app.main:app --host 0.0.0.0 --port ${PORT} --workers 1 --proxy-headers --forwarded-allow-ips='*'"]
