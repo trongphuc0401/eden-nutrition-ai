@@ -380,3 +380,18 @@ class MechanicalRepairTests(unittest.TestCase):
                 generate_recipe_proposal(
                     profile=PROFILE, selected=selected, servings=1, user_prompt="", allow_suggestions=False, rejected_ids=[],
                 )
+
+    def test_mock_proposal_auto_recommends_when_selected_is_empty(self) -> None:
+        from app.services.recipe_generation_service import recommend_ingredients
+
+        recs = recommend_ingredients({**PROFILE, "allergies": ["Đậu nành"], "disliked_ingredients": ["Chuối tây"]}, limit=3)
+        self.assertGreaterEqual(len(recs), 2)
+        rec_ids = {item["ingredient_id"] for item in recs}
+        self.assertNotIn("sua-dau-nanh", rec_ids)
+        self.assertNotIn("chuoi-tay", rec_ids)
+        with patch.object(settings, "report_recipe_mode", "mock"):
+            proposal, _ = generate_recipe_proposal(
+                profile=PROFILE, selected=[], servings=1, user_prompt="", allow_suggestions=True, rejected_ids=[],
+            )
+        self.assertGreaterEqual(len(proposal.ingredients), 2)
+        self.assertEqual(set(proposal.suggested_ingredient_ids), {item.ingredient_id for item in proposal.ingredients})

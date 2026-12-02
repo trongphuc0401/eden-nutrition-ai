@@ -165,6 +165,7 @@ export async function generateReport(
   const body = {
     profile: toApiProfile(payload.profile),
     ingredientIds: payload.ingredientIds,
+    allowSuggestions: payload.allowSuggestions ?? true,
     servings: payload.servings,
     prompt: payload.prompt ?? "",
     locale: payload.locale,

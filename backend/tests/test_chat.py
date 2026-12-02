@@ -80,6 +80,23 @@ def test_create_recipe_returns_report_action_without_running_it(client) -> None:
     assert action["prompt"].startswith("Tạo sinh tố")
 
 
+def test_create_recipe_auto_recommends_when_no_ingredients_selected(client) -> None:
+    profile = {**PROFILE, "allergies": ["Đậu nành"], "disliked_ingredients": ["Chuối tây"], "preferred_food_types": ["Ít ngọt"]}
+    response = client.post("/v1/chat", json={"message": "Tạo sinh tố", "profile": profile, "selectedIngredientIds": []})
+    assert response.status_code == 200
+    actions = [
+        action
+        for block in response.text.strip().split("\n\n")
+        if block.startswith("event: actions")
+        for action in json.loads(block.split("\n", 1)[1].removeprefix("data: "))["actions"]
+    ]
+    report_actions = [a for a in actions if a["type"] == "create_report"]
+    assert len(report_actions) == 1
+    rec_ids = report_actions[0]["ingredient_ids"]
+    assert len(rec_ids) >= 2
+    assert "sua-dau-nanh" not in rec_ids and "chuoi-tay" not in rec_ids
+
+
 def test_allergy_in_profile_blocks_and_is_explained(client) -> None:
     profile = {**PROFILE, "allergies": ["Cam"]}
     result = turn(client, "Tôi uống cam được không?", profile=profile)

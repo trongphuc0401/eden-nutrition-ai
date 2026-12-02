@@ -15,7 +15,10 @@ TERM_ALIASES: dict[str, list[str]] = {
     "peanut": ["peanut", "groundnut", "lạc", "đậu phộng"],
     "lac": ["peanut", "groundnut", "lạc", "đậu phộng"],
     "dau phong": ["peanut", "groundnut", "lạc", "đậu phộng"],
+    "dau phong lac": ["peanut", "groundnut", "lạc", "đậu phộng"],
     "tree nut": ["almond", "cashew", "walnut", "hazelnut", "macadamia", "nut", "hạnh nhân", "hạt điều", "óc chó"],
+    "hat cay hat vo cung": ["almond", "cashew", "walnut", "hazelnut", "macadamia", "nut", "hạnh nhân", "hạt điều", "óc chó"],
+    "hat vo cung": ["almond", "cashew", "walnut", "hazelnut", "macadamia", "nut", "hạnh nhân", "hạt điều", "óc chó"],
 }
 
 

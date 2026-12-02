@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildReportDetail, nutrientKey, rangeStatus, referenceShare, type DocumentDetail } from "./report-detail";
+import { buildReportDetail, nutrientKey, rangeStatus, type DocumentDetail } from "./report-detail";
 
 // The smoothie from the design mock-up, with totals recalculated from its ingredient table.
 const sampleDocument: DocumentDetail = {
@@ -58,7 +58,6 @@ describe("report detail", () => {
     expect(byKey.carbohydrate.status).toBe("slightly_high");
     expect(byKey.sugar).toMatchObject({ max: 28, status: "in" });
     expect(byKey.fiber.status).toBe("unknown");
-    expect(referenceShare(byKey.sodium)).toBe(12);
   });
 
   it("carries scores, seasons and substitutions", () => {

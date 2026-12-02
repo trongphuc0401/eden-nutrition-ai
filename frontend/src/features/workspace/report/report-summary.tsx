@@ -34,7 +34,7 @@ export function ScoreTiles({ detail }: { detail: ReportDetail }) {
   const conflicts = allergen?.conflicts.length ?? 0;
   return (
     <div className="grid gap-3 sm:grid-cols-3">
-      <Tile title="Điểm phù hợp cá nhân" footer={fit && (
+      <Tile title="Mức phù hợp với bạn" footer={fit && (
         fit.breakdown.length ? (
           <details>
             <summary className="cursor-pointer font-medium text-action">Vì sao bị trừ điểm</summary>

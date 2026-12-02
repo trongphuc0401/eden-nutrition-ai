@@ -27,13 +27,19 @@ class ScoreTests(unittest.TestCase):
             {"nutrient": "Natri", "status": "unknown"},
             {"nutrient": "Protein", "status": "pass"},
         ]
-        plan = {"smoothie_kcal_min": 150, "smoothie_kcal_max": 250}
-        score = enrichment.personal_fit_score(thresholds, conflicts=0, coverage=1.0, calories=295, plan=plan)
-        self.assertEqual(score["value"], 100 - 15 - 5 - 10)
+        findings = [{"nutrient": "calories", "direction": "high", "value": 295, "limit": 250}]
+        score = enrichment.personal_fit_score(thresholds, conflicts=0, coverage=1.0, findings=findings)
+        self.assertEqual(score["value"], 100 - 10 - 10 - 5)
         self.assertEqual(len(score["breakdown"]), 3)
 
+    def test_range_finding_is_not_counted_twice(self) -> None:
+        thresholds = [{"nutrient": "Đường tổng", "status": "review"}]
+        findings = [{"nutrient": "sugar", "direction": "high", "value": 36, "limit": 22}]
+        score = enrichment.personal_fit_score(thresholds, conflicts=0, coverage=1.0, findings=findings)
+        self.assertEqual(score["value"], 90)
+
     def test_allergen_conflict_costs_40_points(self) -> None:
-        score = enrichment.personal_fit_score([], conflicts=1, coverage=1.0, calories=None, plan=None)
+        score = enrichment.personal_fit_score([], conflicts=1, coverage=1.0, findings=[])
         self.assertEqual(score["value"], 60)
 
     def test_allergen_check_only_counts_allergy_blocks(self) -> None:
@@ -59,10 +65,10 @@ class ConsistencyTests(unittest.TestCase):
             [],
         )
 
-    def test_reference_ranges_follow_energy_share(self) -> None:
+    def test_reference_ranges_without_plan_use_the_glass(self) -> None:
         ranges = {row["nutrient"]: row for row in enrichment.reference_ranges({"calories": 300}, None)}
         self.assertEqual((ranges["carbohydrate"]["minimum"], ranges["carbohydrate"]["maximum"]), (33.8, 48.8))
-        self.assertEqual((ranges["fat"]["minimum"], ranges["fat"]["maximum"]), (6.7, 11.7))
+        self.assertEqual((ranges["fat"]["minimum"], ranges["fat"]["maximum"]), (None, 11.7))
 
 
 class StepAndProfileTests(unittest.TestCase):

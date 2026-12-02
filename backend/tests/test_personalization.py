@@ -23,6 +23,15 @@ def test_energy_plan_mifflin_st_jeor_with_weight_loss_deficit() -> None:
     assert plan["assumptions"] == []
 
 
+def test_energy_plan_adapts_for_normal_and_underweight_bmi() -> None:
+    normal = energy_plan({**PROFILE, "height_cm": 170, "weight_kg": 60, "activity_level": "light"})  # BMI 20.76
+    under = energy_plan({**PROFILE, "height_cm": 170, "weight_kg": 48, "activity_level": "light"})   # BMI 16.61
+    assert normal["goal_phrase"] == "để duy trì cân nặng"
+    assert normal["daily_target_kcal"] == round(normal["bmr_kcal"] * 1.375)
+    assert under["goal_phrase"] == "để bổ sung năng lượng"
+    assert under["daily_target_kcal"] == round(under["bmr_kcal"] * 1.375 + 300)
+
+
 def test_missing_activity_is_an_explicit_assumption_and_floor_applies() -> None:
     plan = energy_plan({**PROFILE, "age": 70, "height_cm": 150, "weight_kg": 60, "activity_level": "sedentary"})
     assert plan["daily_target_kcal"] == 1200  # never below the 1200 kcal floor for women
@@ -74,7 +83,7 @@ def test_liquid_without_sourced_density_is_weighed_in_grams() -> None:
 
 def test_report_flags_inferred_allergen_data_and_states_energy_target(db_snapshot) -> None:  # noqa: F811
     result = graph_run(["oi", "kiwi"], allergies=["đậu nành"])
-    assert any("chưa được chuyên gia xác nhận" in warning for warning in result["warnings"])
+    assert any("chỉ đối chiếu theo tên nguyên liệu" in warning for warning in result["warnings"])
     assert "kcal/ngày" in result["report_document"]["summary"]
     assert result["profile_analysis"]["energy_plan"]["smoothie_kcal_min"] == 151
 

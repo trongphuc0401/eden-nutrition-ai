@@ -179,3 +179,6 @@ def test_user_profile_routes_require_auth_and_save_profile(isolated_auth_db, mon
     assert fetched.json()["completed"] is True
     assert fetched.json()["profile"]["age"] == 28
     assert user_id in stored
+
+    missing_hometown = client.put("/v1/auth/profile", json={**payload, "hometown": "   "})
+    assert missing_hometown.status_code == 422

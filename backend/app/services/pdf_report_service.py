@@ -5,6 +5,7 @@ import hashlib
 import logging
 import math
 import os
+from datetime import timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +48,7 @@ PAGE_W, PAGE_H = A4
 LEFT, RIGHT = 36.0, PAGE_W - 36.0
 CONTENT_W = RIGHT - LEFT
 BOTTOM = 62.0  # content stops above the disclaimer + footer
+VIETNAM_TZ = timezone(timedelta(hours=7))
 
 
 def _register_fonts() -> tuple[str, str]:
@@ -76,21 +78,27 @@ BODY_FONT, BOLD_FONT = _register_fonts()
 
 NUTRIENTS: list[tuple[str, str, str, tuple[str, ...]]] = [
     ("calories", "Năng lượng", "kcal", ("năng lượng", "calories", "energy", "kcal")),
-    ("carbohydrate", "Tinh bột (carb)", "g", ("carb", "tinh bột", "glucid")),
+    ("carbohydrate", "Tinh bột", "g", ("carb", "tinh bột", "glucid")),
     ("protein", "Đạm", "g", ("protein", "đạm")),
     ("fat", "Chất béo", "g", ("chất béo", "fat", "lipid")),
     ("fiber", "Chất xơ", "g", ("xơ", "fiber")),
-    ("sugar", "Đường tổng", "g", ("đường", "sugar")),
+    ("sugar", "Đường", "g", ("đường", "sugar")),
     ("sodium", "Natri", "mg", ("natri", "sodium")),
 ]
 SLIGHT_MARGIN = 0.2  # up to 20 % above the range still counts as "slightly high"
 
 STATUS_STYLE = {
-    "in": ("Trong khoảng", GREEN_TEXT, GREEN),
-    "slightly_high": ("Cao nhẹ", YELLOW_TEXT, YELLOW),
-    "high": ("Vượt khoảng", CORAL_STRONG, CORAL_STRONG),
-    "low": ("Thấp hơn khoảng", YELLOW_TEXT, YELLOW),
-    "unknown": ("Chưa có khoảng", SUBTLE, SUBTLE),
+    "in": ("Vừa đủ", GREEN_TEXT, GREEN),
+    "slightly_high": ("Hơi nhiều", YELLOW_TEXT, YELLOW),
+    "high": ("Nhiều quá", CORAL_STRONG, CORAL_STRONG),
+    "low": ("Còn ít", YELLOW_TEXT, YELLOW),
+    "unknown": ("", SUBTLE, SUBTLE),
+}
+
+VERDICT_STYLE = {
+    "good": (GREEN_SOFT, GREEN_LINE, GREEN_TEXT),
+    "adjust": (YELLOW_SOFT, YELLOW_LINE, YELLOW_TEXT),
+    "avoid": (CORAL_SOFT, CORAL_LINE, CORAL_STRONG),
 }
 
 SEASON_STYLE = {
@@ -244,7 +252,8 @@ def _header(c: Canvas, doc: NutritionReportDocument, page: int) -> None:
     c.setFont(BODY_FONT, 7)
     c.setFillColor(MUTED)
     c.drawString(LEFT + 34, PAGE_H - 57, "Báo cáo sinh tố cá nhân hóa")
-    c.drawRightString(RIGHT, PAGE_H - 46, f"Ngày tạo: {doc.created_at.strftime('%d/%m/%Y %H:%M')} UTC")
+    created = doc.created_at.astimezone(VIETNAM_TZ) if doc.created_at.tzinfo else doc.created_at.replace(tzinfo=timezone.utc).astimezone(VIETNAM_TZ)
+    c.drawRightString(RIGHT, PAGE_H - 46, f"Ngày tạo: {created.strftime('%H:%M, %d/%m/%Y')}")
     c.drawRightString(RIGHT, PAGE_H - 57, f"Mã report: {doc.report_id}")
 
 
@@ -332,6 +341,60 @@ def _step_icon(c: Canvas, kind: str, x: float, y: float, size: float = 14) -> No
 
 # ------------------------------------------------------------------ page 1: recipe
 
+def _bullets(c: Canvas, items: list[str], x: float, y: float, width: float, *, size: float = 7.4,
+             leading: float = 9.6, max_lines: int = 2, color=INK, bottom: float = BOTTOM) -> tuple[float, int]:
+    """Bulleted list; every item wraps (never cut mid-word). Returns (baseline after, items drawn)."""
+    drawn = 0
+    for item in items:
+        lines = _wrap(item, BODY_FONT, size, width - 9, max_lines)
+        if y - (len(lines) - 1) * leading < bottom:
+            break
+        c.setFillColor(color)
+        c.circle(x + 2.2, y + size * 0.32, 1.5, fill=1, stroke=0)
+        c.setFont(BODY_FONT, size)
+        for line in lines:
+            c.drawString(x + 9, y, line)
+            y -= leading
+        y -= 2
+        drawn += 1
+    return y, drawn
+
+
+def _bullet_height(items: list[str], width: float, size: float = 7.4, leading: float = 9.6, max_lines: int = 2) -> float:
+    return sum(len(_wrap(item, BODY_FONT, size, width - 9, max_lines)) * leading + 2 for item in items)
+
+
+def _verdict_banner(c: Canvas, doc: NutritionReportDocument, top: float) -> float:
+    """Answer first: can I drink this, why, and what exactly to change."""
+    verdict = doc.verdict
+    if not verdict:
+        return top
+    fill, stroke, color = VERDICT_STYLE.get(verdict.level, VERDICT_STYLE["adjust"])
+    col_w = (CONTENT_W - 36) / 2
+    has_tips = bool(verdict.suggestions)
+    reason_w = col_w if has_tips else CONTENT_W - 24
+    body = max(_bullet_height(verdict.reasons, reason_w), _bullet_height(verdict.suggestions, col_w) if has_tips else 0)
+    height = 44 + body + (10 if has_tips else 0)
+    _card(c, LEFT, top, CONTENT_W, height, fill=fill, stroke=stroke, radius=10)
+    c.setFont(BODY_FONT, 7.5)
+    c.setFillColor(MUTED)
+    c.drawString(LEFT + 12, top - 15, "Kết luận cho bạn")
+    c.setFont(BOLD_FONT, 13)
+    c.setFillColor(color)
+    c.drawString(LEFT + 12, top - 31, verdict.label)
+    y = top - 46
+    c.setFont(BOLD_FONT, 7.4)
+    c.setFillColor(STRONG)
+    if has_tips:
+        c.drawString(LEFT + 12, y + 1, "Vì sao")
+        c.drawString(LEFT + 24 + col_w, y + 1, "Nên làm")
+        _bullets(c, verdict.reasons, LEFT + 12, y - 10, col_w, bottom=0)
+        _bullets(c, verdict.suggestions, LEFT + 24 + col_w, y - 10, col_w, bottom=0)
+    else:
+        _bullets(c, verdict.reasons, LEFT + 12, y, reason_w, bottom=0)
+    return top - height - 22
+
+
 def _meta_line(doc: NutritionReportDocument) -> str:
     parts = []
     if doc.serving_ml:
@@ -378,27 +441,27 @@ def _score_tiles(c: Canvas, doc: NutritionReportDocument, top: float) -> float:
     scores, allergen = doc.scores, doc.allergen_check
     if not scores and not allergen:
         return top
-    gap, height = 8.0, 80.0
+    gap, height = 8.0, 84.0
     width = (CONTENT_W - 2 * gap) / 3
     tiles = []
 
     fit = scores.personal_fit if scores else None
-    fit_lines = [f"{row.points:+d}  {row.label}" for row in fit.breakdown[:3]] if fit and fit.breakdown else (
-        ["Đạt mọi ngưỡng đã kiểm tra"] if fit else ["Chưa đủ dữ liệu"])
-    tiles.append(("Điểm phù hợp cá nhân", str(fit.value) if fit else "—", "/100" if fit else "", ACTION, fit_lines))
+    fit_lines = [f"{row.points:+d} {row.label}" for row in fit.breakdown[:3]] if fit and fit.breakdown else (
+        ["Không có điểm nào bị trừ"] if fit else ["Chưa đủ dữ liệu"])
+    tiles.append(("Mức phù hợp với bạn", str(fit.value) if fit else "—", "/100" if fit else "", ACTION, fit_lines))
 
     seasonal = scores.seasonal if scores else None
     month = (scores.season_month if scores else None) or doc.created_at.month
-    seasonal_note = [f"Theo khối lượng nguyên liệu tươi, tháng {month}"] if seasonal is not None else ["Chưa có lịch mùa cho nguyên liệu đã chọn"]
+    seasonal_note = [f"Trái cây đúng mùa tháng {month} thì điểm cao"] if seasonal is not None else ["Chưa có lịch mùa cho nguyên liệu này"]
     tiles.append(("Điểm mùa vụ", str(seasonal) if seasonal is not None else "—", "/100" if seasonal is not None else "", GREEN_TEXT, seasonal_note))
 
     conflicts = allergen.conflicts if allergen else []
     if allergen and allergen.checked:
         allergen_note = [f"Đã đối chiếu: {', '.join(allergen.checked[:4])}"]
-        allergen_note += [f"Xung đột: {', '.join(conflicts[:3])}"] if conflicts else [f"{allergen.checked_ingredients} nguyên liệu đã kiểm tra"]
+        allergen_note += [f"Trùng: {', '.join(conflicts[:3])}"] if conflicts else [f"{allergen.checked_ingredients} nguyên liệu không trùng"]
     else:
-        allergen_note = ["Hồ sơ chưa khai báo dị ứng"]
-    tiles.append(("An toàn dị ứng", str(len(conflicts)), " xung đột", CORAL_STRONG if conflicts else GREEN_TEXT, allergen_note))
+        allergen_note = ["Bạn chưa khai báo dị ứng"]
+    tiles.append(("Dị ứng", str(len(conflicts)), " nguyên liệu trùng", CORAL_STRONG if conflicts else GREEN_TEXT, allergen_note))
 
     for index, (title, value, suffix, color, notes) in enumerate(tiles):
         x = LEFT + index * (width + gap)
@@ -414,9 +477,10 @@ def _score_tiles(c: Canvas, doc: NutritionReportDocument, top: float) -> float:
         c.drawString(x + 12 + pdfmetrics.stringWidth(value, BOLD_FONT, 22), top - 40, suffix)
         ny = top - 53
         for note in notes:
-            ny = _text(c, note, x + 10, ny, width - 20, size=6.5, color=MUTED, leading=8.2, max_lines=1)
-            if ny < top - height + 6:
+            lines = _wrap(note, BODY_FONT, 6.5, width - 20, 2)
+            if ny - (len(lines) - 1) * 8 < top - height + 5:
                 break
+            ny = _text(c, note, x + 10, ny, width - 20, size=6.5, color=MUTED, leading=8, max_lines=2)
     return top - height - 16
 
 
@@ -492,29 +556,31 @@ def _prep_steps(c: Canvas, doc: NutritionReportDocument, y: float) -> float:
 
 
 def _usage_and_safety(c: Canvas, doc: NutritionReportDocument, y: float) -> None:
-    y = _section(c, "Cách dùng & lưu ý an toàn", y)
+    y = _section(c, "Cách dùng & lưu ý", y)
     y = _text(c, doc.usage, LEFT, y, CONTENT_W, size=7.6, leading=10, max_lines=2)
     if doc.substitutions:
         y = _text(c, doc.substitutions, LEFT, y, CONTENT_W, size=7.2, color=MUTED, leading=9.5, max_lines=2)
-    warning = doc.warning or "Không phát hiện xung đột dị ứng trong dữ liệu đã cung cấp."
-    review = doc.decision != "pass"
+    items = list(doc.warnings) or ([doc.warning] if doc.warning else [])
+    if not items:
+        items = ["Không phát hiện nguyên liệu trùng với dị ứng bạn đã khai báo."]
+    review = doc.verdict.level != "good" if doc.verdict else doc.decision != "pass"
     fill, stroke, color = (YELLOW_SOFT, YELLOW_LINE, YELLOW_TEXT) if review else (GREEN_SOFT, GREEN_LINE, GREEN_TEXT)
-    room = y - 6 - BOTTOM
-    lines = _wrap(warning, BODY_FONT, 7, CONTENT_W - 24, max(1, int((room - 26) // 9)))
-    height = min(room, 26 + len(lines) * 9)
-    if height < 30:
-        return
     top = y - 4
+    room = top - BOTTOM
+    if room < 34:
+        return
+    width = CONTENT_W - 24
+    needed = 26 + _bullet_height(items, width, size=7, leading=9)
+    height = min(room, needed)
     _card(c, LEFT, top, CONTENT_W, height, fill=fill, stroke=stroke, radius=8)
     c.setFont(BOLD_FONT, 8)
     c.setFillColor(color)
-    c.drawString(LEFT + 12, top - 13, "Cần xem lại trước khi dùng" if review else "Lưu ý an toàn")
-    c.setFont(BODY_FONT, 7)
-    c.setFillColor(INK)
-    ly = top - 24
-    for line in lines:
-        c.drawString(LEFT + 12, ly, line)
-        ly -= 9
+    c.drawString(LEFT + 12, top - 13, "Lưu ý trước khi dùng")
+    _, drawn = _bullets(c, items, LEFT + 12, top - 25, width, size=7, leading=9, color=INK, bottom=top - height + 6)
+    if drawn < len(items):
+        c.setFont(BODY_FONT, 6.6)
+        c.setFillColor(MUTED)
+        c.drawRightString(RIGHT - 12, top - height + 6, f"+{len(items) - drawn} lưu ý khác xem trong ứng dụng")
 
 
 def _page_one(c: Canvas, doc: NutritionReportDocument) -> None:
@@ -525,19 +591,22 @@ def _page_one(c: Canvas, doc: NutritionReportDocument) -> None:
     for line in _wrap(doc.title, BOLD_FONT, 20, CONTENT_W, 2):
         c.drawString(LEFT, y, line)
         y -= 24
-    y = _text(c, _meta_line(doc), LEFT, y + 4, CONTENT_W, size=8, color=MUTED, max_lines=1) - 10
+    y = _text(c, _meta_line(doc), LEFT, y + 4, CONTENT_W, size=8, color=MUTED, max_lines=2) - 10
     x = LEFT
-    passed = doc.decision == "pass"
-    x += _pill(c, x, y, "Đã đạt kiểm tra" if passed else "Cần xem xét", GREEN_SOFT if passed else YELLOW_SOFT,
-               GREEN_TEXT if passed else YELLOW_TEXT) + 5
+    if not doc.verdict:  # reports made before verdicts existed
+        passed = doc.decision == "pass"
+        x += _pill(c, x, y, "Đã đạt kiểm tra" if passed else "Cần xem xét", GREEN_SOFT if passed else YELLOW_SOFT,
+                   GREEN_TEXT if passed else YELLOW_TEXT) + 5
     month = (doc.scores.season_month if doc.scores else None) or doc.created_at.month
     if any(item.season and item.season.status == "in_season" for item in doc.ingredients):
         x += _pill(c, x, y, f"Đang vào mùa: Tháng {month}", GREEN_SOFT, GREEN_TEXT) + 5
     if doc.prep_minutes:
         _pill(c, x, y, f"Chuẩn bị ~{doc.prep_minutes} phút", ORANGE_SOFT, ACTION)
-    y -= 22
+    y -= 10 if x == LEFT and not doc.prep_minutes else 22
+    y = _verdict_banner(c, doc, y + 6)
     y = _profile_chips(c, doc, y)
-    y = _score_tiles(c, doc, y)
+    if not doc.verdict:
+        y = _score_tiles(c, doc, y)
     y = _ingredient_table(c, doc, y)
     y = _prep_steps(c, doc, y)
     _usage_and_safety(c, doc, y)
@@ -554,7 +623,7 @@ def _axis_max(row: dict[str, Any]) -> float:
 def _range_bars(c: Canvas, rows: list[dict[str, Any]], x: float, top: float, width: float) -> float:
     c.setFont(BOLD_FONT, 9.5)
     c.setFillColor(STRONG)
-    c.drawString(x, top, "Cân đối dinh dưỡng trên 1 ly")
+    c.drawString(x, top, "Trong 1 ly có gì?")
     # legend
     lx = x + width
     c.setFont(BODY_FONT, 6.5)
@@ -563,15 +632,15 @@ def _range_bars(c: Canvas, rows: list[dict[str, Any]], x: float, top: float, wid
     c.drawString(lx, top, "Ly này")
     c.setFillColor(STRONG)
     c.circle(lx - 6, top + 2.3, 2.6, fill=1, stroke=0)
-    lx -= 16 + pdfmetrics.stringWidth("Khoảng khuyến nghị", BODY_FONT, 6.5)
+    lx -= 16 + pdfmetrics.stringWidth("Mức nên có", BODY_FONT, 6.5)
     c.setFillColor(MUTED)
-    c.drawString(lx, top, "Khoảng khuyến nghị")
+    c.drawString(lx, top, "Mức nên có")
     c.setFillColor(GREEN_SOFT)
     c.setStrokeColor(GREEN_LINE)
     c.roundRect(lx - 18, top, 14, 5, 2.5, fill=1, stroke=1)
 
     y = top - 20
-    label_w, value_w = 70.0, 78.0
+    label_w, value_w = 70.0, 70.0
     bar_x, bar_w = x + label_w, width - label_w - value_w - 8
     for row in rows:
         style_label, style_text, style_dot = STATUS_STYLE[row["status"]]
@@ -595,18 +664,18 @@ def _range_bars(c: Canvas, rows: list[dict[str, Any]], x: float, top: float, wid
             c.setFillColor(style_dot)
             c.circle(bar_x + dot, y + 2.5, 3.4, fill=1, stroke=0)
         if row["min"] is not None and row["max"] is not None:
-            reference = f"{_fmt(row['min'])}–{_fmt(row['max'])} {row['unit']}"
+            reference = f"Nên có {_fmt(row['min'])}–{_fmt(row['max'])} {row['unit']}"
         elif row["min"] is not None:
-            reference = f"≥ {_fmt(row['min'])} {row['unit']}"
+            reference = f"Nên có ít nhất {_fmt(row['min'])} {row['unit']}"
         elif row["max"] is not None:
-            reference = f"≤ {_fmt(row['max'])} {row['unit']}"
+            reference = f"Nên dưới {_fmt(row['max'])} {row['unit']}"
         else:
-            reference = "Chưa có khoảng tham chiếu"
+            reference = "Chưa có mức so sánh"
         if row["basis"]:
             reference += f" · {row['basis']}"
-        c.setFont(BODY_FONT, 6)
-        c.setFillColor(SUBTLE)
-        c.drawString(bar_x, y - 9, _fit(reference, BODY_FONT, 6, bar_w + 4))
+        c.setFont(BODY_FONT, 6.4)
+        c.setFillColor(MUTED)
+        c.drawString(bar_x, y - 9.5, _fit(reference, BODY_FONT, 6.4, bar_w + 4))
         c.setFont(BOLD_FONT, 8)
         c.setFillColor(STRONG)
         c.drawRightString(x + width, y, "Chưa đủ dữ liệu" if row["value"] is None else f"{_fmt(row['value'])} {row['unit']}")
@@ -619,73 +688,6 @@ def _range_bars(c: Canvas, rows: list[dict[str, Any]], x: float, top: float, wid
         c.line(x, y - 14, x + width, y - 14)
         y -= 26
     return y
-
-
-def _radar(c: Canvas, rows: list[dict[str, Any]], x: float, top: float, width: float) -> None:
-    c.setFont(BOLD_FONT, 9.5)
-    c.setFillColor(STRONG)
-    c.drawString(x, top, "Cân bằng so với mức tham chiếu")
-    axes = []
-    for row in rows:
-        reference = row["max"] if row["max"] is not None else row["min"]
-        if row["value"] is not None and reference:
-            axes.append((row["label"].split(" (")[0], min(row["value"] / reference, 1.5), row["status"]))
-    if len(axes) < 3:
-        _text(c, "Chưa đủ chất có khoảng tham chiếu để vẽ biểu đồ.", x, top - 18, width, size=7, color=MUTED)
-        return
-    radius = min(width / 2 - 34, 62)
-    cx, cy = x + width / 2, top - 22 - radius - 14
-    n = len(axes)
-
-    def point(index: int, share: float) -> tuple[float, float]:
-        angle = math.pi / 2 - 2 * math.pi * index / n
-        r = radius * share / 1.5
-        return cx + r * math.cos(angle), cy + r * math.sin(angle)
-
-    c.setLineWidth(0.6)
-    for ring in (0.5, 1.0, 1.5):
-        c.setStrokeColor(PEACH if ring == 1.0 else LINE)
-        c.setDash(2, 2) if ring == 1.0 else c.setDash()
-        path = c.beginPath()
-        for index in range(n):
-            px, py = point(index, ring)
-            path.moveTo(px, py) if index == 0 else path.lineTo(px, py)
-        path.close()
-        c.drawPath(path, stroke=1, fill=0)
-    c.setDash()
-    for index in range(n):
-        c.setStrokeColor(LINE)
-        c.line(cx, cy, *point(index, 1.5))
-    path = c.beginPath()
-    for index, (_label, share, _status) in enumerate(axes):
-        px, py = point(index, share)
-        path.moveTo(px, py) if index == 0 else path.lineTo(px, py)
-    path.close()
-    c.saveState()
-    c.setFillColor(BRAND)
-    c.setFillAlpha(0.18)
-    c.setStrokeColor(BRAND)
-    c.setLineWidth(1.4)
-    c.drawPath(path, stroke=1, fill=1)
-    c.restoreState()
-    for index, (label, share, status) in enumerate(axes):
-        px, py = point(index, share)
-        c.setFillColor(STATUS_STYLE[status][2])
-        c.circle(px, py, 2.4, fill=1, stroke=0)
-        lx, ly = point(index, 1.5)
-        dx = lx - cx
-        c.setFont(BODY_FONT, 6.4)
-        c.setFillColor(MUTED)
-        text = f"{label} {round(share * 100)}%"
-        if abs(dx) < 4:
-            c.drawCentredString(lx, ly + (5 if ly > cy else -10), text)
-        elif dx > 0:
-            c.drawString(lx + 4, ly - 2, text)
-        else:
-            c.drawRightString(lx - 4, ly - 2, text)
-    c.setFont(BODY_FONT, 6)
-    c.setFillColor(SUBTLE)
-    c.drawCentredString(cx, cy - radius - 22, "Vòng nét đứt = 100% mức tham chiếu (tối đa 150%)")
 
 
 def _season_calendar(c: Canvas, doc: NutritionReportDocument, y: float) -> float:
@@ -736,10 +738,12 @@ def _season_calendar(c: Canvas, doc: NutritionReportDocument, y: float) -> float
 
 
 def _threshold_checks(c: Canvas, doc: NutritionReportDocument, y: float) -> float:
-    if not doc.thresholds:
+    # the bars already show every nutrient; only list research rules that did not pass
+    rules = [rule for rule in doc.thresholds if rule.status != "pass"] if doc.verdict else doc.thresholds
+    if not rules:
         return y
-    y = _section(c, "Đối chiếu với mức khuyến nghị", y)
-    for rule in doc.thresholds[:6]:
+    y = _section(c, "Điểm chưa đạt theo khuyến nghị", y)
+    for rule in rules[:6]:
         if y < BOTTOM + 70:
             break
         color = GREEN_TEXT if rule.status == "pass" else (YELLOW_TEXT if rule.status == "review" else SUBTLE)
@@ -759,7 +763,7 @@ def _threshold_checks(c: Canvas, doc: NutritionReportDocument, y: float) -> floa
 def _trust(c: Canvas, doc: NutritionReportDocument, y: float) -> None:
     if y < BOTTOM + 40:
         return
-    y = _section(c, "Số liệu trong báo cáo đáng tin đến đâu?", y)
+    y = _section(c, "Số liệu trong báo cáo lấy từ đâu?", y)
     coverage = round(doc.data_coverage * 100)
     c.setFont(BODY_FONT, 7.4)
     c.setFillColor(MUTED)
@@ -779,10 +783,10 @@ def _trust(c: Canvas, doc: NutritionReportDocument, y: float) -> None:
                    "cộng vào tổng, nên con số thực tế có thể cao hơn một chút.")
     y = _text(c, explain, LEFT, y, CONTENT_W, size=7, color=MUTED, leading=9, max_lines=2) - 3
     blocks = [
-        ("Số liệu nên kiểm tra lại", doc.data_checks, CORAL_STRONG),
+        ("Đã tự điều chỉnh", doc.data_checks, CORAL_STRONG),
         ("Còn thiếu", doc.missing_data, YELLOW_TEXT),
-        ("Cách tính đã giả định", doc.assumptions, MUTED),
-        ("Nguồn số liệu", doc.sources, MUTED),
+        ("Cách tính", doc.assumptions, MUTED),
+        ("Nguồn", doc.sources, MUTED),
     ]
     for title, items, color in blocks:
         if not items:
@@ -802,15 +806,15 @@ def _page_two(c: Canvas, doc: NutritionReportDocument) -> None:
     y = PAGE_H - 96
     c.setFont(BOLD_FONT, 18)
     c.setFillColor(STRONG)
-    c.drawString(LEFT, y, "Phân tích cá nhân hóa")
+    c.drawString(LEFT, y, "Phân tích cho riêng bạn")
     y = _text(c, doc.summary, LEFT, y - 17, CONTENT_W, size=7.8, color=MUTED, leading=10.4, max_lines=5) - 8
+    if doc.verdict:
+        y = _score_tiles(c, doc, y + 4) + 4
     rows = nutrient_rows(doc)
-    split = 318.0
-    _card(c, LEFT, y + 4, split, 214, radius=10)
-    _card(c, LEFT + split + 10, y + 4, CONTENT_W - split - 10, 214, radius=10)
-    _range_bars(c, rows, LEFT + 12, y - 12, split - 24)
-    _radar(c, rows, LEFT + split + 22, y - 12, CONTENT_W - split - 34)
-    y -= 230
+    height = 30 + len(rows) * 26
+    _card(c, LEFT, y + 4, CONTENT_W, height, radius=10)
+    _range_bars(c, rows, LEFT + 12, y - 12, CONTENT_W - 24)
+    y -= height + 14
     y = _season_calendar(c, doc, y)
     y = _threshold_checks(c, doc, y)
     _trust(c, doc, y)

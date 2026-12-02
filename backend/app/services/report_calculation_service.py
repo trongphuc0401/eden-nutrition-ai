@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.services.report_data_service import load_thresholds
+from app.services.report_enrichment import is_plain_water
 
 
 NUTRIENTS = ("calories", "protein", "carbohydrate", "fat", "fiber", "sugar", "sodium")
@@ -87,10 +88,25 @@ def calculate_nutrition(recipe: dict[str, Any], rules: list[dict[str, Any]] | No
     missing_by_nutrient = {key: False for key in NUTRIENTS}
     ingredient_rows: list[dict[str, Any]] = []
     known_cells = 0
-    all_cells = max(len(recipe["ingredients"]) * len(NUTRIENTS), 1)
+    # plain water/ice has nothing to measure: it neither lowers coverage nor counts as missing data
+    measured = [item for item in recipe["ingredients"] if not is_plain_water(item)]
+    all_cells = max(len(measured) * len(NUTRIENTS), 1)
     missing: list[str] = []
     assumptions: list[str] = []
+    corrections: list[str] = []
     for ingredient in recipe["ingredients"]:
+        water = is_plain_water(ingredient)
+        per_100g = dict(ingredient["per_100g"])
+        if water:
+            per_100g = {key: per_100g.get(key) or 0.0 for key in NUTRIENTS}
+        sugar_value, carb_value = per_100g.get("sugar"), per_100g.get("carbohydrate")
+        if sugar_value is not None and carb_value is not None and float(sugar_value) > float(carb_value) + 0.05:
+            # sugar and carb came from different tables; sugar can never exceed carbohydrate, so cap it
+            per_100g["sugar"] = carb_value
+            corrections.append(
+                f"Số liệu đường của {ingredient['name']} cao hơn tinh bột (hai nguồn chưa khớp); "
+                "báo cáo tạm lấy bằng lượng tinh bột."
+            )
         amount = float(ingredient["amount"])
         unit = ingredient["unit"]
         amount_g: float | None = amount if unit == "g" else None
@@ -108,18 +124,21 @@ def calculate_nutrition(recipe: dict[str, Any], rules: list[dict[str, Any]] | No
                 missing.append(f"Thiếu dữ liệu quy đổi ml sang g có nguồn cho {ingredient['name']}")
         else:
             factor = amount / 100.0
+        if water:
+            factor = amount / 100.0
+            missing = [row for row in missing if ingredient["name"] not in row]
         values: dict[str, float | None] = {}
         for nutrient in NUTRIENTS:
-            source_value = ingredient["per_100g"].get(nutrient)
+            source_value = per_100g.get(nutrient)
             if source_value is None or factor is None:
                 values[nutrient] = None
                 missing_by_nutrient[nutrient] = True
             else:
                 values[nutrient] = float(source_value) * factor / servings
                 recipe_sums[nutrient] += float(source_value) * factor
-                known_cells += 1
+                known_cells += 0 if water else 1
         if any(value is None for value in values.values()):
-            missing.append(f"Thiếu một phần dữ liệu cho {ingredient['name']}")
+            missing.append(f"Chưa có đủ số liệu dinh dưỡng của {ingredient['name']}")
         ingredient_rows.append({
             "ingredient_id": ingredient["ingredient_id"],
             "name": ingredient["name"],
@@ -177,7 +196,8 @@ def calculate_nutrition(recipe: dict[str, Any], rules: list[dict[str, Any]] | No
         "recipe_totals": recipe_totals,
         "ingredients": ingredient_rows,
         "thresholds": thresholds,
-        "coverage": round(known_cells / all_cells, 3),
+        "coverage": round(min(known_cells / all_cells, 1.0), 3),
+        "corrections": list(dict.fromkeys(corrections))[:5],
         "missing_data": list(dict.fromkeys(missing))[:5],
         "assumptions": list(dict.fromkeys(assumptions))[:5],
         "decision": "review" if needs_review else "pass",
