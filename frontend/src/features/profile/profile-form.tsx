@@ -1,14 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, NumberField, SelectField } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icon";
-import { MultiCombobox } from "@/components/ui/multi-combobox";
-import type { CatalogStatus } from "@/features/workspace/ingredient-picker";
-import { getAllergens, type AllergenOption } from "@/lib/api";
 import { bmi, BMI_SCOPE_MIN, profileSummary } from "@/lib/profile";
-import type { Ingredient, Profile } from "@/lib/types";
+import type { Profile } from "@/lib/types";
 
 const STEPS = [
   { title: "Thông tin cơ thể", copy: "Giúp AI tạo công thức phù hợp hơn. Bạn luôn có thể sửa sau." },
@@ -18,34 +15,11 @@ const STEPS = [
 ];
 const toOptions = (values: string[]) => values.map((value) => ({ value, label: value }));
 
-type Props = {
-  profile: Profile; catalog: Ingredient[]; catalogStatus: CatalogStatus; onRetryCatalog: () => void;
-  save: (profile: Profile) => void; cancel: () => void; onboarding: boolean;
-};
-
-export function ProfileForm({ profile, catalog, catalogStatus, onRetryCatalog, save, cancel, onboarding }: Props) {
+export function ProfileForm({ profile, save, cancel, onboarding }: { profile: Profile; save: (profile: Profile) => void; cancel: () => void; onboarding: boolean }) {
   const [draft, setDraft] = useState(profile);
   const [step, setStep] = useState(0);
-  const [allergens, setAllergens] = useState<AllergenOption[]>([]);
-  const [allergenStatus, setAllergenStatus] = useState<CatalogStatus>("loading");
-  const [allergenAttempt, setAllergenAttempt] = useState(0);
   const set = <K extends keyof Profile>(key: K, value: Profile[K]) => setDraft((old) => ({ ...old, [key]: value }));
-  const canContinue = step === 0 ? draft.age >= 18 && draft.heightCm >= 100 && draft.weightKg > 25 && Boolean(draft.gender)
-    : step === 2 ? Boolean(draft.hometown) : true;
-
-  useEffect(() => {
-    let cancelled = false;
-    getAllergens()
-      .then((items) => { if (!cancelled) { setAllergens(items); setAllergenStatus("ready"); } })
-      .catch(() => { if (!cancelled) setAllergenStatus("error"); });
-    return () => { cancelled = true; };
-  }, [allergenAttempt]);
-
-  // Every option list comes from the API: allergies from health_conditions, ingredients from the live catalog.
-  const allergenOptions = allergens.map((item) => ({ value: item.label, label: item.label }));
-  const ingredientOptions = (exclude: string[]) => catalog.filter((item) => !exclude.includes(item.name))
-    .map((item) => ({ value: item.name, label: item.name, hint: item.kind === "fruit" ? item.region : "Nguyên liệu phụ" }));
-  const catalogProps = { status: catalogStatus, onRetry: onRetryCatalog };
+  const canContinue = step !== 0 || (draft.age >= 18 && draft.heightCm >= 100 && draft.weightKg > 25);
   const last = step === STEPS.length - 1;
 
   return (
@@ -64,14 +38,12 @@ export function ProfileForm({ profile, catalog, catalogStatus, onRetryCatalog, s
             <SelectField label="Giới tính" value={draft.gender} options={toOptions(["Nữ", "Nam", "Khác"])} onChange={(value) => set("gender", value)} />
             <NumberField label="Chiều cao (cm)" min={100} value={draft.heightCm} onChange={(value) => set("heightCm", value)} />
             <NumberField label="Cân nặng (kg)" min={26} value={draft.weightKg} onChange={(value) => set("weightKg", value)} />
-            <p className="text-sm text-muted sm:col-span-2">BMI ước tính: <strong className="text-strong">{bmi(draft) ? bmi(draft).toFixed(1) : "—"}</strong>. Phiên bản thử nghiệm hiện phục vụ người trưởng thành có BMI ≥ {BMI_SCOPE_MIN}.</p>
+            <p className="text-sm text-muted sm:col-span-2">BMI ước tính: <strong className="text-strong">{bmi(draft).toFixed(1)}</strong>. Phiên bản thử nghiệm hiện phục vụ người trưởng thành có BMI ≥ {BMI_SCOPE_MIN}.</p>
           </div>
         )}
         {step === 1 && (
           <div className="space-y-5">
-            <MultiCombobox label="Dị ứng" help="Gõ để tìm và chọn các dị ứng của bạn. Chỉ để trống khi bạn chưa chắc." placeholder="Tìm dị ứng, ví dụ: đậu nành"
-              options={allergenOptions} values={draft.allergies} onChange={(value) => set("allergies", value)}
-              status={allergenStatus} onRetry={() => { setAllergenStatus("loading"); setAllergenAttempt((attempt) => attempt + 1); }} />
+            <TagEditor label="Dị ứng" help="Chọn các nhóm bạn bị dị ứng. Chỉ để trống khi bạn chưa chắc." values={draft.allergies} onChange={(value) => set("allergies", value)} suggestions={["Sữa", "Đậu nành", "Hạt"]} />
             <Field label="Ghi chú sức khỏe" help="Kết quả có ghi chú hoặc chưa xác nhận sẽ được đánh dấu cần xem xét. Đây không phải chẩn đoán.">
               {(id, helpId) => <textarea id={id} aria-describedby={helpId} className="field min-h-28" value={draft.notes} onChange={(event) => set("notes", event.target.value)} placeholder="Ví dụ: cần theo dõi đường huyết..." />}
             </Field>
@@ -79,10 +51,8 @@ export function ProfileForm({ profile, catalog, catalogStatus, onRetryCatalog, s
         )}
         {step === 2 && (
           <div className="space-y-5">
-            <MultiCombobox label="Nguyên liệu ưa thích" help="AI sẽ ưu tiên các nguyên liệu này khi phù hợp." placeholder="Tìm nguyên liệu, ví dụ: ổi"
-              options={ingredientOptions(draft.dislikes)} values={draft.preferences} onChange={(value) => set("preferences", value)} {...catalogProps} />
-            <MultiCombobox label="Nguyên liệu không thích" help="AI sẽ tránh dùng các nguyên liệu này." placeholder="Tìm nguyên liệu, ví dụ: chuối"
-              options={ingredientOptions(draft.preferences)} values={draft.dislikes} onChange={(value) => set("dislikes", value)} {...catalogProps} />
+            <TagEditor label="Nhóm thực phẩm yêu thích" values={draft.preferences} onChange={(value) => set("preferences", value)} suggestions={["Trái cây nhiệt đới Việt Nam", "Nhiều chất xơ", "Ít đường"]} />
+            <TagEditor label="Nguyên liệu không thích" values={draft.dislikes} onChange={(value) => set("dislikes", value)} suggestions={["Chuối", "Bơ", "Rau bina"]} />
             <SelectField label="Quê quán" help="Khu vực này được ưu tiên khi gợi ý nguyên liệu đang mùa." value={draft.hometown}
               options={toOptions(["TP. Hồ Chí Minh", "Hà Nội", "Nghệ An", "Cần Thơ", "Đà Nẵng"])} onChange={(value) => set("hometown", value)} />
           </div>
@@ -91,7 +61,7 @@ export function ProfileForm({ profile, catalog, catalogStatus, onRetryCatalog, s
           <dl className="space-y-3">
             <ReviewRow label="Cơ thể" value={profileSummary(draft)} />
             <ReviewRow label="Dị ứng" value={draft.allergies.join(", ") || "Chưa xác nhận"} />
-            <ReviewRow label="Ưa thích" value={draft.preferences.join(", ") || "Chưa có"} />
+            <ReviewRow label="Khẩu vị" value={draft.preferences.join(", ") || "Chưa có"} />
             <ReviewRow label="Không thích" value={draft.dislikes.join(", ") || "Không có"} />
             <ReviewRow label="Quê quán" value={draft.hometown} />
             <ReviewRow label="Ghi chú" value={draft.notes || "Không có"} />
@@ -106,6 +76,22 @@ export function ProfileForm({ profile, catalog, catalogStatus, onRetryCatalog, s
         <Button variant="primary" disabled={!canContinue} onClick={() => last ? save(draft) : setStep(step + 1)}>{last ? "Lưu hồ sơ" : "Tiếp tục"}</Button>
       </div>
     </section>
+  );
+}
+
+function TagEditor({ label, values, onChange, suggestions, help }: { label: string; values: string[]; onChange: (values: string[]) => void; suggestions: string[]; help?: string }) {
+  const toggle = (item: string) => onChange(values.includes(item) ? values.filter((value) => value !== item) : [...values, item]);
+  return (
+    <fieldset>
+      <legend className="text-sm font-semibold text-strong">{label}</legend>
+      {help && <p className="mt-1 text-xs text-muted">{help}</p>}
+      <div className="mt-3 flex flex-wrap gap-2">
+        {suggestions.map((item) => {
+          const on = values.includes(item);
+          return <button type="button" key={item} aria-pressed={on} onClick={() => toggle(item)} className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm transition ${on ? "border-brand bg-orange-soft text-action" : "border-line bg-card hover:border-peach"}`}><Icon name={on ? "check" : "plus"} className="size-4" />{item}</button>;
+        })}
+      </div>
+    </fieldset>
   );
 }
 

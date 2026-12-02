@@ -23,6 +23,11 @@ class UserProfile(Base):
     allergy_condition_codes: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
     disliked_ingredients: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
     medical_notes: Mapped[str | None] = mapped_column(Text)
+    hometown_code: Mapped[str | None] = mapped_column(String(32))
+    hometown_name: Mapped[str | None] = mapped_column(String(255))
+    preferences: Mapped[list[str]] = mapped_column(ARRAY(String), default=list)
+    completion_status: Mapped[str] = mapped_column(String(20), default="draft")
+    version: Mapped[int] = mapped_column(Integer, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

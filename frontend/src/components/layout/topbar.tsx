@@ -12,6 +12,7 @@ export function Topbar({
   onContext,
   user,
   onOpenProfile,
+  onOpenAccount,
   onLogout,
 }: {
   title: string;
@@ -19,6 +20,7 @@ export function Topbar({
   onContext?: () => void;
   user: SessionUser | null;
   onOpenProfile?: () => void;
+  onOpenAccount?: () => void;
   onLogout?: () => void;
 }) {
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -72,8 +74,8 @@ export function Topbar({
             <div className="absolute right-0 top-full mt-2 w-56 rounded-2xl border border-line bg-card p-1.5 shadow-card z-50">
               {user && (
                 <div className="border-b border-line px-3 py-2">
-                  <strong className="block truncate text-sm text-strong">{user.name ?? "Tài khoản Google"}</strong>
-                  {user.email && <small className="block truncate text-xs text-muted">{user.email}</small>}
+                  <strong className="block truncate text-sm text-strong">{user.name ?? (user.username ? `@${user.username}` : "Tài khoản")}</strong>
+                  {(user.email || user.username) && <small className="block truncate text-xs text-muted">{user.email ?? `@${user.username}`}</small>}
                 </div>
               )}
               <div className="pt-1 space-y-0.5" role="menu">
@@ -89,6 +91,20 @@ export function Topbar({
                   >
                     <Icon name="user" className="size-4 text-action" />
                     <span>Hồ sơ sức khỏe</span>
+                  </button>
+                )}
+                {onOpenAccount && user && user.id !== "local-dev" && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setDropdownOpen(false);
+                      onOpenAccount();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-ink transition hover:bg-orange-soft hover:text-action"
+                  >
+                    <Icon name="lock" className="size-4 text-action" />
+                    <span>{user.has_password ? "Tài khoản & mật khẩu" : "Thiết lập mật khẩu"}</span>
                   </button>
                 )}
                 {onLogout && (

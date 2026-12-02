@@ -38,4 +38,4 @@ export type PendingConfirmation = {
   proposal: RecipeProposal;
 };
 
-export type SessionUser = { id: string; email: string | null; name: string | null; avatar_url: string | null };
+export type SessionUser = { id: string; username?: string | null; email: string | null; name: string | null; avatar_url: string | null; has_password?: boolean };

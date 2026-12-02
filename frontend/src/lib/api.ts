@@ -25,6 +25,29 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const googleLoginUrl = `${apiUrl}/v1/auth/google/login`;
 
+export type AuthConfig = { google_enabled: boolean; password_enabled: boolean };
+
+async function extractErrorMessage(response: Response): Promise<string> {
+  let detail: string | undefined;
+  try {
+    const body = await response.json() as { detail?: unknown };
+    const raw = body?.detail;
+    if (typeof raw === "string") detail = raw;
+    else if (raw && typeof raw === "object" && "message" in raw && typeof (raw as { message?: unknown }).message === "string") {
+      detail = (raw as { message: string }).message;
+    } else if (Array.isArray(raw) && raw[0] && typeof raw[0] === "object" && "msg" in raw[0]) {
+      detail = String((raw[0] as { msg: unknown }).msg);
+    }
+  } catch { /* non-JSON error body */ }
+  return httpErrorMessage(response.status, detail);
+}
+
+export async function getAuthConfig(): Promise<AuthConfig> {
+  const response = await fetch(`${apiUrl}/v1/auth/configuration`, { credentials: "include" }).catch(() => { throw new Error(NETWORK_ERROR); });
+  if (!response.ok) throw new Error(await extractErrorMessage(response));
+  return response.json() as Promise<AuthConfig>;
+}
+
 /** The signed-in user, or null when there is no session (HTTP 401). */
 export async function getSession(): Promise<SessionUser | null> {
   const response = await fetch(`${apiUrl}/v1/auth/me`, { credentials: "include" });
@@ -32,6 +55,71 @@ export async function getSession(): Promise<SessionUser | null> {
   if (!response.ok) throw new Error("Không thể kiểm tra phiên đăng nhập.");
   const body = await response.json() as { user: SessionUser };
   return body.user;
+}
+
+export async function loginWithPassword(input: { account: string; password: string }): Promise<SessionUser> {
+  const response = await fetch(`${apiUrl}/v1/auth/login`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  }).catch(() => { throw new Error(NETWORK_ERROR); });
+  if (!response.ok) throw new Error(await extractErrorMessage(response));
+  const body = await response.json() as { user: SessionUser };
+  return body.user;
+}
+
+export async function registerWithPassword(input: { username: string; email?: string; password: string; name?: string }): Promise<SessionUser> {
+  const response = await fetch(`${apiUrl}/v1/auth/register`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  }).catch(() => { throw new Error(NETWORK_ERROR); });
+  if (!response.ok) throw new Error(await extractErrorMessage(response));
+  const body = await response.json() as { user: SessionUser };
+  return body.user;
+}
+
+export async function changePassword(input: { current_password?: string; new_password: string }): Promise<SessionUser> {
+  const response = await fetch(`${apiUrl}/v1/auth/change-password`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  }).catch(() => { throw new Error(NETWORK_ERROR); });
+  if (!response.ok) throw new Error(await extractErrorMessage(response));
+  const body = await response.json() as { user: SessionUser };
+  return body.user;
+}
+
+export async function updateAccount(input: { name?: string; email?: string }): Promise<SessionUser> {
+  const response = await fetch(`${apiUrl}/v1/auth/me`, {
+    method: "PATCH",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  }).catch(() => { throw new Error(NETWORK_ERROR); });
+  if (!response.ok) throw new Error(await extractErrorMessage(response));
+  const body = await response.json() as { user: SessionUser };
+  return body.user;
+}
+
+export async function getRemoteProfile(): Promise<{ completed: boolean; profile: Profile | null }> {
+  const response = await fetch(`${apiUrl}/v1/auth/profile`, { credentials: "include" }).catch(() => { throw new Error(NETWORK_ERROR); });
+  if (!response.ok) throw new Error(await extractErrorMessage(response));
+  return response.json() as Promise<{ completed: boolean; profile: Profile | null }>;
+}
+
+export async function saveRemoteProfile(profile: Profile): Promise<{ completed: boolean; profile: Profile }> {
+  const response = await fetch(`${apiUrl}/v1/auth/profile`, {
+    method: "PUT",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(profile),
+  }).catch(() => { throw new Error(NETWORK_ERROR); });
+  if (!response.ok) throw new Error(await extractErrorMessage(response));
+  return response.json() as Promise<{ completed: boolean; profile: Profile }>;
 }
 
 export async function logout(): Promise<void> {
@@ -88,5 +176,11 @@ export function persistProfile(profile: Profile, userId?: string): void {
   try {
     const key = userId ? `fresh-citrus.profile-${userId}` : "fresh-citrus.profile-draft";
     localStorage.setItem(key, JSON.stringify(profile));
+  } catch { /* storage unavailable */ }
+}
+
+export function clearDraftProfile(): void {
+  try {
+    localStorage.removeItem("fresh-citrus.profile-draft");
   } catch { /* storage unavailable */ }
 }

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 import { Modal } from "@/components/ui/modal";
 import { ToastMessage, type Toast } from "@/components/ui/toast";
+import { AccountSecurityModal } from "@/features/auth/account-security-modal";
 import { SignIn } from "@/features/auth/sign-in";
 import { ChatThread } from "@/features/chat/chat-thread";
 import { useChat } from "@/features/chat/use-chat";
@@ -21,7 +22,7 @@ import { Processing } from "@/features/workspace/processing";
 import { scrollWithin } from "@/lib/scroll";
 import { PromptBox } from "@/features/workspace/prompt-box";
 import { ReportView } from "@/features/workspace/report-view";
-import { getIngredients, getSession, isProfileCompleted, logout, markProfileCompleted, persistProfile, restoreProfile } from "@/lib/api";
+import { clearDraftProfile, getAuthConfig, getIngredients, getRemoteProfile, getSession, isProfileCompleted, logout, markProfileCompleted, persistProfile, restoreProfile, saveRemoteProfile } from "@/lib/api";
 import type { ChatAction } from "@/lib/chat-api";
 import { generationInputSchema } from "@/lib/contracts";
 import { emptyProfile, inScope } from "@/lib/profile";
@@ -49,6 +50,8 @@ export default function Home() {
   const [activeReportId, setActiveReportId] = useState<string | null>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [checkingSession, setCheckingSession] = useState(true);
+  const [googleEnabled, setGoogleEnabled] = useState(true);
+  const [accountOpen, setAccountOpen] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const profileHydrated = useRef(false);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -69,18 +72,42 @@ export default function Home() {
   // eslint-disable-next-line react-hooks/set-state-in-effect -- hydrate profile from localStorage on mount
   useEffect(() => { const saved = restoreProfile(); if (saved) setProfile(saved); profileHydrated.current = true; }, []);
   useEffect(() => { if (profileHydrated.current) persistProfile(profile, user?.id); }, [profile, user?.id]);
+  const activateUser = useCallback(async (sessionUser: SessionUser, options?: { isNewRegistration?: boolean }) => {
+    setUser(sessionUser);
+    if (options?.isNewRegistration) {
+      clearDraftProfile();
+      setProfile(emptyProfile);
+      setView("onboarding");
+      return;
+    }
+    if (sessionUser.id !== "local-dev") {
+      try {
+        const remote = await getRemoteProfile();
+        if (remote.profile) {
+          const merged = { ...emptyProfile, ...remote.profile };
+          setProfile(merged);
+          persistProfile(merged, sessionUser.id);
+          if (remote.completed) markProfileCompleted(sessionUser.id);
+          setView(remote.completed ? "workspace" : "onboarding");
+          return;
+        }
+      } catch { /* fallback to local profile */ }
+    }
+    const userSaved = restoreProfile(sessionUser.id);
+    setProfile(userSaved ?? emptyProfile);
+    setView(isProfileCompleted(sessionUser.id) ? "workspace" : "onboarding");
+  }, []);
+
   useEffect(() => {
     const url = new URL(window.location.href); const authError = url.searchParams.get("auth_error");
     if (authError) { url.searchParams.delete("auth_error"); window.history.replaceState(null, "", url); }
-    getSession().then((sessionUser) => {
-      setUser(sessionUser);
+    getAuthConfig().then((cfg) => setGoogleEnabled(cfg.google_enabled)).catch(() => { /* keep default */ });
+    getSession().then(async (sessionUser) => {
       if (authError) openToast("Đăng nhập Google chưa thành công. Vui lòng thử lại.", "error");
-      if (sessionUser) {
-        const userSaved = restoreProfile(sessionUser.id); if (userSaved) setProfile(userSaved);
-        setView(isProfileCompleted(sessionUser.id) ? "workspace" : "onboarding");
-      }
+      if (sessionUser) await activateUser(sessionUser);
+      else setUser(null);
     }).catch(() => openToast("Không thể kiểm tra phiên đăng nhập. Vui lòng tải lại trang.", "error")).finally(() => setCheckingSession(false));
-  }, [openToast]);
+  }, [activateUser, openToast]);
   // Keep only selections the loaded catalog can show: the user must see (and be able to remove) every ingredient that is sent.
   useEffect(() => {
     let cancelled = false;
@@ -179,12 +206,33 @@ export default function Home() {
     abortRef.current?.abort();
     try { await logout(); }
     catch (error) { openToast(error instanceof Error ? error.message : "Không thể đăng xuất. Vui lòng thử lại.", "error"); return; }
-    setUser(null); resetGeneration(); go("signin"); openToast("Bạn đã đăng xuất.");
+    clearDraftProfile(); setAccountOpen(false); setUser(null); setProfile(emptyProfile); resetGeneration(); go("signin"); openToast("Bạn đã đăng xuất.");
   };
-  const saveProfile = (next: Profile) => { setProfile(next); persistProfile(next, user?.id); markProfileCompleted(user?.id); go("workspace"); openToast("Hồ sơ sức khỏe đã được lưu."); };
+  const saveProfile = async (next: Profile) => {
+    setProfile(next); persistProfile(next, user?.id); markProfileCompleted(user?.id);
+    if (user && user.id !== "local-dev") {
+      try { await saveRemoteProfile(next); }
+      catch { go("workspace"); openToast("Đã lưu hồ sơ trên thiết bị, chưa đồng bộ được lên máy chủ."); return; }
+    }
+    go("workspace"); openToast("Hồ sơ sức khỏe đã được lưu.");
+  };
 
   const toastNode = <ToastMessage toast={toast} close={() => setToast(null)} />;
-  if (view === "signin") return <><SignIn checking={checkingSession} />{toastNode}</>;
+  if (view === "signin") {
+    return (
+      <>
+        <SignIn
+          checking={checkingSession}
+          googleEnabled={googleEnabled}
+          onAuthenticated={(sessionUser, mode) => {
+            void activateUser(sessionUser, { isNewRegistration: mode === "register" });
+            openToast(mode === "register" ? "Tạo tài khoản thành công! Vui lòng hoàn tất hồ sơ sức khỏe." : "Đăng nhập thành công!");
+          }}
+        />
+        {toastNode}
+      </>
+    );
+  }
 
   const reports = sessionReports.length ? sessionReports : report ? [report] : [];
   const busy = status === "generating" || chat.streaming;
@@ -247,7 +295,7 @@ export default function Home() {
   );
 
   const content = view === "onboarding" || view === "profile"
-    ? <div className="min-w-0 flex-1"><ProfileForm key={view} profile={profile} catalog={catalog} catalogStatus={catalogStatus} onRetryCatalog={retryCatalog} save={saveProfile} cancel={() => go("workspace")} onboarding={view === "onboarding"} /></div>
+    ? <div className="min-w-0 flex-1"><ProfileForm key={`${view}-${user?.id ?? "anon"}`} profile={profile} save={(next) => void saveProfile(next)} cancel={() => go("workspace")} onboarding={view === "onboarding"} /></div>
     : view === "history" ? <LibraryView kind="history" reports={[...reports].reverse()} onOpen={openReport} onStart={() => go("workspace")} />
       : view === "saved" ? <LibraryView kind="saved" reports={reports.filter((entry) => entry.saved)} onOpen={openReport} onStart={() => go("workspace")} />
         : workspace;
@@ -257,7 +305,7 @@ export default function Home() {
       <div className="flex h-full min-h-0 gap-4">
         <Sidebar {...sidebarProps} />
         <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card xl:rounded-panel xl:border xl:border-line xl:shadow-card">
-          <Topbar title={TITLES[view]} onMenu={() => setMenuOpen(true)} onContext={showContext ? () => setContextOpen(true) : undefined} user={user} onOpenProfile={() => go("profile")} onLogout={() => void signOut()} />
+          <Topbar title={TITLES[view]} onMenu={() => setMenuOpen(true)} onContext={showContext ? () => setContextOpen(true) : undefined} user={user} onOpenProfile={() => go("profile")} onOpenAccount={() => setAccountOpen(true)} onLogout={() => void signOut()} />
           <div className="flex min-h-0 flex-1 gap-6 overflow-y-auto p-4 sm:p-6 lg:items-start">
             {content}
             {showContext && <ContextPanel {...contextProps} />}
@@ -270,6 +318,16 @@ export default function Home() {
         <div className="p-4"><ContextPanelBody {...contextProps} /></div>
       </Modal>
       <IngredientPicker open={showPicker} catalog={catalog} status={catalogStatus} onRetry={retryCatalog} selectedIds={selectedIds} setSelectedIds={setSelectedIds} close={() => setShowPicker(false)} />
+      {user && user.id !== "local-dev" && (
+        <AccountSecurityModal
+          key={`${user.id}-${accountOpen}`}
+          open={accountOpen}
+          user={user}
+          onClose={() => setAccountOpen(false)}
+          onUpdated={(updated) => setUser(updated)}
+          onSuccess={(message) => openToast(message)}
+        />
+      )}
       {toastNode}
     </main>
   );
