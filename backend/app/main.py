@@ -8,6 +8,8 @@ from app.api.auth_routes import require_user, router as auth_router
 from app.api.chat_routes import router as chat_router
 from app.api.report_routes import router as report_router
 from app.config import settings
+from app.services.chat.models import default_chat_model, default_report_model
+from app.services.llm_http import close_clients
 from app.database import SessionLocal
 from app.models.nutrition_knowledge import NutritionKnowledge
 from app.schemas.api_schema import (
@@ -65,6 +67,11 @@ app.include_router(report_router)
 app.include_router(chat_router)
 
 
+@app.on_event("shutdown")
+async def _close_llm_clients() -> None:
+    await close_clients()
+
+
 def _database_status() -> tuple[bool, str]:
     try:
         with SessionLocal() as db:
@@ -104,6 +111,12 @@ def health_check() -> dict[str, str | bool]:
         "app_name": settings.app_name,
         "llm_provider": settings.llm_provider,
         "llm_configured": bool(settings.llm_api_key or settings.openai_api_key or settings.zai_api_key),
+        # the same ids the chat and report pickers default to (from ZAI_MODEL / OPENAI_MODEL)
+        "chat_default_model": default_chat_model(),
+        "report_default_model": default_report_model(),
+        "report_worker_mode": settings.report_worker_mode,
+        "pdf_storage": settings.pdf_storage,
+        "storage_fallback": settings.storage_fallback,
         "embedding_provider": settings.embedding_provider,
         "embedding_configured": bool(settings.embedding_api_key or settings.llm_api_key or settings.openai_api_key),
     }

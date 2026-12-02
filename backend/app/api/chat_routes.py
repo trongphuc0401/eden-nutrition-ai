@@ -4,11 +4,12 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from app.api.auth_routes import require_user
+from app.api.auth_routes import require_consent, require_user
 from app.schemas.profile_schema import ProfileInput
 from app.services.chat.models import default_chat_model, list_chat_models, llm_chat_enabled, resolve_chat_model
 from app.services.chat.service import run_turn
 from app.services.chat.store import chat_store
+from app.services.rate_limit_service import RateLimitExceeded, chat_day_limit, chat_minute_limit, rate_limiter
 
 router = APIRouter(prefix="/v1/chat", tags=["chat"])
 CurrentUser = Depends(require_user)
@@ -38,7 +39,23 @@ def chat_models(user: dict = CurrentUser) -> dict:
 
 
 @router.post("")
-def chat(request: ChatRequest, user: dict = CurrentUser) -> StreamingResponse:
+def chat(request: ChatRequest, user: dict = Depends(require_consent)) -> StreamingResponse:
+    # every message may call a paid LLM: cap bursts per minute and total use per day
+    try:
+        rate_limiter.check(chat_day_limit(), user["id"])
+        rate_limiter.consume(chat_minute_limit(), user["id"])
+        rate_limiter.hit(chat_day_limit(), user["id"])
+    except RateLimitExceeded as error:
+        daily = error.limit.bucket == "chat_day"
+        message = (
+            "Bạn đã dùng hết lượt hỏi trong hôm nay. Vui lòng quay lại sau."
+            if daily else f"Bạn đang gửi tin nhắn quá nhanh. Vui lòng chờ khoảng {error.retry_after} giây."
+        )
+        raise HTTPException(
+            status_code=429,
+            detail={"code": "chat_rate_limited", "message": message, "retry_after": error.retry_after},
+            headers={"Retry-After": str(error.retry_after)},
+        ) from error
     profile = request.profile.model_dump() if request.profile else {}
     stream = run_turn(owner_id=user["id"], message=request.message.strip(), profile=profile,
                       thread_id=request.thread_id, selected_ids=request.selectedIngredientIds,

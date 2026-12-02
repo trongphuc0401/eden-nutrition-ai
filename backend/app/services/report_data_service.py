@@ -21,6 +21,18 @@ NUTRIENT_ALIASES = {
     "sodium": ("sodium", "sodium_mg"),
 }
 
+# Harvested all year in Vietnam. The research workbook lists only their peak months, which made bananas
+# show as "Trái mùa" for most of the year. Matched on the start of the name slug ("chuoi" -> chuối tây/tiêu).
+YEAR_ROUND_NAME_PREFIXES = ("chuoi", "du-du")
+YEAR_ROUND_NAMES = {"chanh", "chanh-ta", "chanh-vang"}
+
+
+def _apply_season_overrides(item: dict[str, Any]) -> dict[str, Any]:
+    name = slugify(item.get("name") or "")
+    if name in YEAR_ROUND_NAMES or any(name == p or name.startswith(f"{p}-") for p in YEAR_ROUND_NAME_PREFIXES):
+        return {**item, "season_months": list(range(1, 13)), "season_by_scope": {}}
+    return item
+
 
 def slugify(value: str) -> str:
     normalized = unicodedata.normalize("NFD", value.lower().replace("đ", "d"))
@@ -105,6 +117,7 @@ def _index(candidates: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     for item in candidates:
         keys = {item["ingredient_id"], slugify(item["name"])}
         keys.update(slugify(alias) for alias in item.get("aliases", []))
+        item = _apply_season_overrides(item)
         for key in keys:
             index.setdefault(key, item)  # earlier sources win: Supabase / Vietnamese rows first.
     return index

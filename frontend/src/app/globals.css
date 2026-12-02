@@ -30,6 +30,7 @@
   --color-yellow-line: #fde68a;
   --color-coral: #fb7185;
   --color-coral-strong: #e11d48;
+  --color-coral-hover: #be123c;
   --color-coral-soft: #fff0f3;
   --color-coral-line: #fecdd3;
 
@@ -75,6 +76,8 @@ button:disabled { cursor: not-allowed; }
 .btn-secondary:hover:not(:disabled) { background: var(--color-orange-soft); border-color: var(--color-peach); }
 .btn-ghost { border: 0; background: transparent; color: var(--color-muted); }
 .btn-ghost:hover:not(:disabled) { background: var(--color-orange-soft); color: var(--color-ink); }
+.btn-destructive { border: 0; background: var(--color-coral-strong); color: white; }
+.btn-destructive:hover:not(:disabled) { background: var(--color-coral-hover); }
 
 }
 

@@ -10,6 +10,8 @@ import { Modal } from "@/components/ui/modal";
 import { ToastMessage, type Toast } from "@/components/ui/toast";
 import { AccountSecurityModal } from "@/features/auth/account-security-modal";
 import { SignIn } from "@/features/auth/sign-in";
+import { ConsentGate } from "@/features/privacy/consent-gate";
+import { PRIVACY_POLICY_VERSION } from "@/features/privacy/privacy-policy";
 import { ChatThread } from "@/features/chat/chat-thread";
 import { useChat } from "@/features/chat/use-chat";
 import { generationReducer, initialGenerationState } from "@/features/generation/generation-machine";
@@ -22,7 +24,7 @@ import { Processing } from "@/features/workspace/processing";
 import { scrollWithin } from "@/lib/scroll";
 import { PromptBox } from "@/features/workspace/prompt-box";
 import { ReportView } from "@/features/workspace/report-view";
-import { clearDraftProfile, getAuthConfig, getIngredients, getRemoteProfile, getSession, isProfileCompleted, logout, markProfileCompleted, persistProfile, restoreProfile, saveRemoteProfile } from "@/lib/api";
+import { clearDraftProfile, getAuthConfig, getIngredients, getPrivacyConsent, getRemoteProfile, getSession, isProfileCompleted, logout, markProfileCompleted, persistProfile, restoreProfile, saveRemoteProfile } from "@/lib/api";
 import type { ChatAction, ChatModelList } from "@/lib/chat-api";
 import { generationInputSchema } from "@/lib/contracts";
 import { emptyProfile, inScope } from "@/lib/profile";
@@ -52,6 +54,8 @@ export default function Home() {
   const [checkingSession, setCheckingSession] = useState(true);
   const [googleEnabled, setGoogleEnabled] = useState(true);
   const [accountOpen, setAccountOpen] = useState(false);
+  // null = not checked yet / not needed; a version string = the policy the user still has to accept
+  const [consentVersion, setConsentVersion] = useState<string | null>(null);
   const [reportModelList, setReportModelList] = useState<ChatModelList | null>(null);
   const [reportModel, setReportModelState] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -76,6 +80,12 @@ export default function Home() {
   useEffect(() => { if (profileHydrated.current) persistProfile(profile, user?.id); }, [profile, user?.id]);
   const activateUser = useCallback(async (sessionUser: SessionUser, options?: { isNewRegistration?: boolean }) => {
     setUser(sessionUser);
+    if (sessionUser.id !== "local-dev") {
+      // health data needs explicit, current consent before anything is collected or sent to a model
+      getPrivacyConsent()
+        .then((status) => setConsentVersion(status.up_to_date ? null : status.required_version))
+        .catch(() => setConsentVersion(PRIVACY_POLICY_VERSION));
+    }
     if (options?.isNewRegistration) {
       clearDraftProfile();
       setProfile(emptyProfile);
@@ -224,7 +234,7 @@ export default function Home() {
     abortRef.current?.abort();
     try { await logout(); }
     catch (error) { openToast(error instanceof Error ? error.message : "Không thể đăng xuất. Vui lòng thử lại.", "error"); return; }
-    clearDraftProfile(); setAccountOpen(false); setUser(null); setProfile(emptyProfile); resetGeneration(); go("signin"); openToast("Bạn đã đăng xuất.");
+    clearDraftProfile(); setAccountOpen(false); setConsentVersion(null); setUser(null); setProfile(emptyProfile); resetGeneration(); go("signin"); openToast("Bạn đã đăng xuất.");
   };
   const saveProfile = async (next: Profile) => {
     setProfile(next); persistProfile(next, user?.id); markProfileCompleted(user?.id);
@@ -345,7 +355,16 @@ export default function Home() {
           onClose={() => setAccountOpen(false)}
           onUpdated={(updated) => setUser(updated)}
           onSuccess={(message) => openToast(message)}
+          onDeleted={() => {
+            abortRef.current?.abort();
+            try { localStorage.removeItem(`fresh-citrus.profile-${user.id}`); localStorage.removeItem(`fresh-citrus.profile-completed-${user.id}`); } catch { /* storage unavailable */ }
+            clearDraftProfile(); setAccountOpen(false); setConsentVersion(null); setUser(null); setProfile(emptyProfile); resetGeneration(); go("signin");
+            openToast("Tài khoản và toàn bộ dữ liệu của bạn đã được xóa.");
+          }}
         />
+      )}
+      {user && consentVersion && (
+        <ConsentGate open version={consentVersion} onAccepted={() => { setConsentVersion(null); openToast("Đã ghi nhận sự đồng ý của bạn."); }} onDecline={() => void signOut()} />
       )}
       {toastNode}
     </main>

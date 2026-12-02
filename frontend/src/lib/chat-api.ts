@@ -68,6 +68,15 @@ export async function streamChat(input: SendInput, onEvent: (event: ChatEvent) =
   });
   if (!response.ok || !response.body) {
     if (response.status === 401) throw new Error("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại rồi gửi lại câu hỏi.");
+    if (response.status === 429) {
+      // the backend says whether it is a short burst limit or the daily cap, and when to try again
+      let message = "Bạn đang gửi tin nhắn quá nhanh. Câu hỏi vẫn được giữ, hãy thử lại sau ít phút.";
+      try {
+        const body = await response.json() as { detail?: { message?: string } };
+        if (body.detail?.message) message = `${body.detail.message} Câu hỏi của bạn vẫn được giữ.`;
+      } catch { /* keep the default message */ }
+      throw new Error(message);
+    }
     throw new Error("Không kết nối được với trợ lý dinh dưỡng. Câu hỏi của bạn vẫn được giữ, bạn có thể thử lại.");
   }
   const reader = response.body.getReader();

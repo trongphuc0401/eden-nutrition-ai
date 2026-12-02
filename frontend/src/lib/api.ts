@@ -184,3 +184,37 @@ export function clearDraftProfile(): void {
     localStorage.removeItem("fresh-citrus.profile-draft");
   } catch { /* storage unavailable */ }
 }
+
+export type PrivacyConsentStatus = {
+  required_version: string;
+  consent: { version: string; consented_at: string | null } | null;
+  up_to_date: boolean;
+};
+
+/** Whether the user has accepted the current health-data policy (Nghị định 13/2023/NĐ-CP). */
+export async function getPrivacyConsent(): Promise<PrivacyConsentStatus> {
+  const response = await fetch(`${apiUrl}/v1/auth/privacy-consent`, { credentials: "include" }).catch(() => { throw new Error(NETWORK_ERROR); });
+  if (!response.ok) throw new Error(await extractErrorMessage(response));
+  return response.json() as Promise<PrivacyConsentStatus>;
+}
+
+export async function givePrivacyConsent(version: string): Promise<void> {
+  const response = await fetch(`${apiUrl}/v1/auth/privacy-consent`, {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ version, accepted: true }),
+  }).catch(() => { throw new Error(NETWORK_ERROR); });
+  if (!response.ok) throw new Error(await extractErrorMessage(response));
+}
+
+/** Permanently deletes the account, health profile, chats, reports and PDFs. */
+export async function deleteAccount(input: { confirm: string; password?: string }): Promise<void> {
+  const response = await fetch(`${apiUrl}/v1/auth/me`, {
+    method: "DELETE",
+    credentials: "include",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  }).catch(() => { throw new Error(NETWORK_ERROR); });
+  if (!response.ok) throw new Error(await extractErrorMessage(response));
+}

@@ -16,6 +16,7 @@ from app.services.clinical_rule_service import (
     match_condition_codes,
 )
 from app.services.pdf_report_service import render_report_pdf
+from app.services.pdf_storage import pdf_storage
 from app.services.report_calculation_service import calculate_nutrition
 from app.services.personalization_service import describe, energy_plan, personal_thresholds, region_scope
 from app.services import report_calculation_service
@@ -471,7 +472,9 @@ def render_pdf(state: NutritionReportState) -> dict[str, Any]:
     document = NutritionReportDocument.model_validate(state["report_document"])
     output_path = settings.pdf_dir / f"{document.report_id}.pdf"
     artifact = render_report_pdf(document, output_path)
-    return {"pdf_metadata": artifact.model_dump()}
+    # local disk or Supabase Storage; the key replaces the local path so any instance can serve the download
+    key = pdf_storage.save(output_path, document.report_id)
+    return {"pdf_metadata": {**artifact.model_dump(), "path": key}}
 
 
 def finalize(state: NutritionReportState) -> dict[str, Any]:

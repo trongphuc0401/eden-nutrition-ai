@@ -93,3 +93,38 @@ Vercel → *Add New Project* → chọn repo → **Root Directory: `frontend`**.
 - Build local trên Git Bash (Windows): đừng truyền `NEXT_PUBLIC_API_URL=/api` trên dòng lệnh vì MSYS đổi nó thành `C:/Program Files/Git/api`. Bỏ trống thì mặc định đã là `/api`.
 - Giới hạn tạo report: `REPORT_RATE_LIMIT_PER_HOUR` (mặc định 10/người/giờ).
 - Backend chạy 1 worker vì hàng đợi report nằm trong process; trạng thái job được lưu vào Postgres.
+
+## Scaling, limits and privacy (2026-12)
+
+**Services.** `render.yaml` now has two services built from the same image:
+
+| Service | Command | Role |
+|---|---|---|
+| `fresh-citrus-api` (web) | uvicorn | API; only *queues* report jobs (`REPORT_WORKER_MODE=external`) |
+| `fresh-citrus-report-worker` (worker) | `python -m app.worker` | claims jobs from `report_jobs` with `FOR UPDATE SKIP LOCKED`, runs LangGraph, uploads the PDF |
+
+Web deploys no longer interrupt reports; a worker that dies loses only its 4-minute lease, and a job that
+crashes a worker 3 times is marked failed. Local development keeps `REPORT_WORKER_MODE=inline` (thread in the web process).
+
+**Before syncing the blueprint**
+
+1. Create a **private** Supabase Storage bucket `report-pdfs` and set `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY`
+   on both services (`PDF_STORAGE=supabase`; downloads redirect to a 5-minute signed URL).
+2. Set `ZAI_API_KEY` (and the Google OAuth values) on the worker too.
+3. Migration `0013_rate_limits_worker_privacy.sql` runs in the pre-deploy step: `rate_limit_hits`,
+   `report_jobs.owner_id/pdf_key`, `users.privacy_consent_*`, year-round season fix.
+4. The blueprint adds a `starter` worker; web (`starter`) and DB (`basic-256mb`) plans are unchanged — upgrade them in the dashboard (recommended: web `standard`, DB `basic-1gb` for backups). Without Supabase credentials the backend falls back to single-process mode and the worker idles.
+
+**Limits** (all counted in Postgres, shared by every instance): login 5 wrong passwords per account / 20 per IP
+per 15 min (`LOGIN_*`), chat 8 messages/min and 200/day per user (`CHAT_RATE_LIMIT_*`), reports 10/hour.
+
+**Privacy.** Users must accept the policy at `/privacy` (version `PRIVACY_POLICY_VERSION`, mirrored in
+`frontend/src/features/privacy/privacy-policy.tsx`) before chat, reports and profile saving work (HTTP 428 otherwise).
+`DELETE /v1/auth/me` deletes the account, profile, chats, report jobs and PDFs. Bump both versions whenever the
+policy text changes. Set `NEXT_PUBLIC_PRIVACY_CONTACT` on Vercel to show a contact channel. Have the policy text
+reviewed by someone qualified in Vietnamese data-protection law before launch.
+
+**Observability.** Every model call logs `llm_call {provider, model, purpose, latency_ms, tokens, ok}`. Set
+`LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` to also send prompts and outputs to Langfuse.
+Evals: CI runs the 90 deterministic graph cases on every push; `.github/workflows/live-evals.yml` runs them weekly
+against the real model (needs the `ZAI_API_KEY` repository secret).
