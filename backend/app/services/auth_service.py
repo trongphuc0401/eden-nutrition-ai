@@ -11,6 +11,8 @@ from uuid import UUID
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
+import logging
+
 from app.database import SessionLocal
 from app.models.profile import UserProfile
 from app.models.user import User
@@ -20,6 +22,8 @@ SCRYPT_R = 8
 SCRYPT_P = 1
 SCRYPT_DKLEN = 32
 SCRYPT_MAXMEM = 32 * 1024 * 1024
+
+logger = logging.getLogger(__name__)
 
 USERNAME_RE = re.compile(r"^[a-z0-9._-]{3,64}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -405,6 +409,8 @@ def record_privacy_consent(*, user_id: str, version: str) -> dict[str, Any]:
             )
             consented_at = db.execute(text("SELECT privacy_consent_at FROM users WHERE id = :id"), {"id": uid}).scalar_one_or_none()
     except SQLAlchemyError as error:
+        # usually migration 0013 has not run (users.privacy_consent_* missing): make that visible in the logs
+        logger.exception("saving privacy consent failed")
         raise AuthError(503, "database_unavailable", "Hệ thống cơ sở dữ liệu tạm thời không khả dụng. Vui lòng thử lại sau.") from error
     return {"version": version, "consented_at": consented_at.isoformat() if consented_at else None}
 

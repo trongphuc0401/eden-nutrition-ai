@@ -47,16 +47,14 @@ class RateLimiter:
         backend = settings.rate_limit_backend.strip().lower()
         if backend == "memory":
             return False
-        if backend == "db":
-            return True
-        # auto: try the database, but after a failure stay on memory for a minute instead of paying a timeout per request
+        # auto / db: use the database, but after a failure stay on memory for a minute instead of failing requests
         return time.monotonic() - self._db_failed_at > 60
 
     def _db_failed(self, error: Exception) -> None:
-        if settings.rate_limit_backend.strip().lower() == "db":
-            raise RuntimeError("Rate limit storage is unavailable.") from error
+        # Never block sign-in or chat because the counter table is missing or the database blips:
+        # count in memory for a minute (per instance) and log loudly.
         if time.monotonic() - self._db_failed_at > 60:
-            logger.warning("rate limit falls back to memory: %s", type(error).__name__)
+            logger.error("rate limit storage unavailable, counting in memory: %s", type(error).__name__)
         self._db_failed_at = time.monotonic()
 
     # ------------------------------------------------------------------ public API
