@@ -28,7 +28,7 @@ BEGIN
         UPDATE ingredient_seasons s SET year_round = TRUE
           FROM ingredients i
          WHERE s.ingredient_id = i.id
-           AND (i.name_normalized LIKE 'chuoi%' OR i.name_normalized LIKE 'du du%' OR i.name_normalized IN ('chanh', 'chanh ta', 'chanh vang'));
+           AND (left(i.name_normalized, 5) = 'chuoi' OR left(i.name_normalized, 5) = 'du du' OR i.name_normalized IN ('chanh', 'chanh ta', 'chanh vang'));
     END IF;
 EXCEPTION WHEN undefined_column OR undefined_table THEN
     NULL;  -- older schema: the application-level override still applies
