@@ -128,3 +128,12 @@ def test_health_data_endpoints_need_consent(monkeypatch) -> None:
         assert response.json()["detail"]["code"] == "consent_required"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_missing_supabase_credentials_fall_back_to_single_process() -> None:
+    from app.config import Settings
+
+    fallback = Settings(pdf_storage="supabase", report_worker_mode="external", supabase_url=None, supabase_service_role_key=None)
+    assert (fallback.pdf_storage, fallback.report_worker_mode, fallback.storage_fallback) == ("local", "inline", True)
+    configured = Settings(pdf_storage="supabase", report_worker_mode="external", supabase_url="https://x.supabase.co", supabase_service_role_key="k")
+    assert (configured.pdf_storage, configured.report_worker_mode, configured.storage_fallback) == ("supabase", "external", False)

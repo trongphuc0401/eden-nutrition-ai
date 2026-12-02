@@ -115,6 +115,8 @@ def health_check() -> dict[str, str | bool]:
         "chat_default_model": default_chat_model(),
         "report_default_model": default_report_model(),
         "report_worker_mode": settings.report_worker_mode,
+        "pdf_storage": settings.pdf_storage,
+        "storage_fallback": settings.storage_fallback,
         "embedding_provider": settings.embedding_provider,
         "embedding_configured": bool(settings.embedding_api_key or settings.llm_api_key or settings.openai_api_key),
     }

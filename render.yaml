@@ -5,6 +5,8 @@
 # with FOR UPDATE SKIP LOCKED, so deploys of the web service never interrupt a running report and the web
 # service can scale to several instances. Rate limits are counted in Postgres (rate_limit_hits) and PDFs live
 # in a private Supabase Storage bucket, so no state stays on one instance.
+# Until SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are set, the backend falls back to the old single-process mode
+# (reports in the web process, PDFs on the web disk) and the worker stays idle instead of crash-looping.
 envVarGroups:
   - name: fresh-citrus-shared
     envVars:
@@ -51,12 +53,19 @@ services:
     rootDir: backend
     dockerfilePath: ./Dockerfile
     region: singapore
-    # standard = 2 GB RAM; starter (512 MB) is tight once PDFs and LangGraph run in the same process.
-    plan: standard
+    # Recommended: standard (2 GB RAM). Kept on starter here so a push does not change billing.
+    plan: starter
     healthCheckPath: /health
     preDeployCommand: python scripts/migrate.py
+    # Used only while Supabase Storage is not configured (fallback: reports run in this process, PDFs on disk).
+    disk:
+      name: report-pdfs
+      mountPath: /var/data
+      sizeGB: 1
     envVars:
       - fromGroup: fresh-citrus-shared
+      - key: PDF_OUTPUT_DIR
+        value: /var/data/pdf
       - key: DATABASE_URL
         fromDatabase:
           name: fresh-citrus-db
@@ -133,7 +142,7 @@ services:
 databases:
   - name: fresh-citrus-db
     region: singapore
-    # basic-1gb: more RAM than basic-256mb; paid Render Postgres plans include automatic daily backups
-    # and point-in-time recovery.
-    plan: basic-1gb
+    # Recommended: basic-1gb or larger (more RAM, backups / point-in-time recovery).
+    # Kept on the current plan so a push does not change billing; upgrade in the Render dashboard.
+    plan: basic-256mb
     postgresMajorVersion: "16"

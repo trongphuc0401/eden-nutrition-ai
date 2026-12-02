@@ -113,7 +113,7 @@ crashes a worker 3 times is marked failed. Local development keeps `REPORT_WORKE
 2. Set `ZAI_API_KEY` (and the Google OAuth values) on the worker too.
 3. Migration `0013_rate_limits_worker_privacy.sql` runs in the pre-deploy step: `rate_limit_hits`,
    `report_jobs.owner_id/pdf_key`, `users.privacy_consent_*`, year-round season fix.
-4. The blueprint raises plans (web `standard`, DB `basic-1gb`, new `starter` worker) — check the cost before syncing.
+4. The blueprint adds a `starter` worker; web (`starter`) and DB (`basic-256mb`) plans are unchanged — upgrade them in the dashboard (recommended: web `standard`, DB `basic-1gb` for backups). Without Supabase credentials the backend falls back to single-process mode and the worker idles.
 
 **Limits** (all counted in Postgres, shared by every instance): login 5 wrong passwords per account / 20 per IP
 per 15 min (`LOGIN_*`), chat 8 messages/min and 200/day per user (`CHAT_RATE_LIMIT_*`), reports 10/hour.

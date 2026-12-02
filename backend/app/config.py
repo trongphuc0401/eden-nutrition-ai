@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     # process itself runs locally behind a tunnel.
     session_cookie_secure: bool | None = None
     frontend_url: str = "http://localhost:3000"
+    storage_fallback: bool = False  # set at startup when PDF_STORAGE=supabase lacks credentials
 
     model_config = SettingsConfigDict(
         env_file=Path(__file__).resolve().parents[1] / ".env",
@@ -79,6 +80,13 @@ class Settings(BaseSettings):
         # When the legacy LLM path also uses Z.AI and LLM_MODEL is not set explicitly, it follows ZAI_MODEL.
         if self.llm_provider.strip().lower() == "zai" and "llm_model" not in self.model_fields_set:
             self.llm_model = self.zai_model
+        # Fail safe instead of failing to boot: without Supabase credentials there is no shared PDF storage, so
+        # keep the single-process setup (PDFs on local disk, jobs in a thread of the web process).
+        self.storage_fallback = False
+        if self.pdf_storage.strip().lower() == "supabase" and not (self.supabase_url and self.supabase_service_role_key):
+            self.pdf_storage = "local"
+            self.report_worker_mode = "inline"
+            self.storage_fallback = True
 
     @property
     def cors_origins(self) -> list[str]:
@@ -121,8 +129,6 @@ class Settings(BaseSettings):
             raise RuntimeError("APP_ENV=production must not use REPORT_RECIPE_MODE=mock")
         if len(self.session_secret or "") < 32:
             raise RuntimeError("SESSION_SECRET must be at least 32 characters")
-        if self.pdf_storage.strip().lower() == "supabase" and not (self.supabase_url and self.supabase_service_role_key):
-            raise RuntimeError("PDF_STORAGE=supabase requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY")
         if self.report_worker_mode.strip().lower() == "external" and self.pdf_storage.strip().lower() == "local":
             # the worker writes the PDF; a web instance on another machine could not serve it from local disk
             raise RuntimeError("REPORT_WORKER_MODE=external needs shared PDF storage (PDF_STORAGE=supabase)")
