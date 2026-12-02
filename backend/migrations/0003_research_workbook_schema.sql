@@ -328,14 +328,18 @@ EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 DO $$
 BEGIN
+    -- NOT VALID: rows imported before dataset_versions existed may reference unknown versions;
+    -- the key still applies to every new or updated row.
     ALTER TABLE nutrition_knowledge ADD CONSTRAINT nutrition_knowledge_dataset_version_code_fkey
-        FOREIGN KEY (dataset_version_code) REFERENCES dataset_versions(version_code);
+        FOREIGN KEY (dataset_version_code) REFERENCES dataset_versions(version_code) NOT VALID;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 DO $$
 BEGIN
+    -- NOT VALID: rows imported before dataset_versions existed may reference unknown versions;
+    -- the key still applies to every new or updated row.
     ALTER TABLE smoothie_plans ADD CONSTRAINT smoothie_plans_dataset_version_code_fkey
-        FOREIGN KEY (dataset_version_code) REFERENCES dataset_versions(version_code);
+        FOREIGN KEY (dataset_version_code) REFERENCES dataset_versions(version_code) NOT VALID;
 EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 DO $$
