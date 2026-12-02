@@ -23,10 +23,10 @@ import { scrollWithin } from "@/lib/scroll";
 import { PromptBox } from "@/features/workspace/prompt-box";
 import { ReportView } from "@/features/workspace/report-view";
 import { clearDraftProfile, getAuthConfig, getIngredients, getRemoteProfile, getSession, isProfileCompleted, logout, markProfileCompleted, persistProfile, restoreProfile, saveRemoteProfile } from "@/lib/api";
-import type { ChatAction } from "@/lib/chat-api";
+import type { ChatAction, ChatModelList } from "@/lib/chat-api";
 import { generationInputSchema } from "@/lib/contracts";
 import { emptyProfile, inScope } from "@/lib/profile";
-import { cancelPendingReport, confirmReport, fetchReport, generateReport } from "@/lib/report-api";
+import { cancelPendingReport, confirmReport, fetchReport, fetchReportModels, generateReport } from "@/lib/report-api";
 import type { Ingredient, Profile, Report, SessionUser } from "@/lib/types";
 
 const TITLES: Record<View, string> = {
@@ -52,6 +52,8 @@ export default function Home() {
   const [checkingSession, setCheckingSession] = useState(true);
   const [googleEnabled, setGoogleEnabled] = useState(true);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [reportModelList, setReportModelList] = useState<ChatModelList | null>(null);
+  const [reportModel, setReportModelState] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const profileHydrated = useRef(false);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -120,6 +122,22 @@ export default function Home() {
 
   const chat = useChat({ profile, selectedIds, enabled: Boolean(user) });
   useEffect(() => {
+    if (!user) return;
+    let active = true;
+    void fetchReportModels().then((list) => {
+      if (!active || !list) return;
+      setReportModelList(list);
+      let saved: string | null = null;
+      try { saved = localStorage.getItem("fresh-citrus.report-model"); } catch { saved = null; }
+      setReportModelState(saved && list.models.some((item) => item.id === saved) ? saved : list.default);
+    });
+    return () => { active = false; };
+  }, [user]);
+  const setReportModel = useCallback((next: string) => {
+    setReportModelState(next);
+    try { localStorage.setItem("fresh-citrus.report-model", next); } catch { /* storage unavailable */ }
+  }, []);
+  useEffect(() => {
     if (!chat.threadReportId) return;
     fetchReport(chat.threadReportId).then((loadedReport) => {
       if (!loadedReport) return;
@@ -171,7 +189,7 @@ export default function Home() {
     const chosen = ids ?? selectedIds;
     if (!inScope(profile)) { dispatchGeneration({ type: "BLOCK", message: "Hồ sơ chưa thuộc phạm vi thử nghiệm." }); openToast("Hồ sơ hiện ngoài phạm vi thử nghiệm (BMI ≥ 23).", "error"); return; }
     if (!chosen.some((id) => catalog.find((item) => item.id === id)?.kind === "fruit")) { setShowPicker(true); openToast("Chọn ít nhất một loại trái cây trước khi tạo.", "error"); return; }
-    const parsed = generationInputSchema.safeParse({ profile, ingredientIds: chosen, prompt: prompt || undefined });
+    const parsed = generationInputSchema.safeParse({ profile, ingredientIds: chosen, prompt: prompt || undefined, model: reportModel ?? undefined });
     if (!parsed.success) { openToast(parsed.error.issues[0]?.message ?? "Yêu cầu chưa hợp lệ.", "error"); return; }
     setContextOpen(false);
     await runWorkflow((signal) => generateReport(parsed.data, onStep, signal), "Không thể tạo báo cáo.");
@@ -242,13 +260,14 @@ export default function Home() {
     view, setView: go, onNewThread: () => void handleNewSession(), user, onLogout: () => void signOut(),
     threads: chat.threads, activeThreadId: chat.threadId, onSelectThread: (id: string) => void handleSelectThread(id), onDeleteThread: (id: string) => void handleDeleteThread(id),
   };
-  const contextProps = { profile, selected, openSelector: () => setShowPicker(true), createReport: () => void begin(), busy };
+  const reportModelChoice = { list: reportModelList, value: reportModel, onChange: setReportModel };
+  const contextProps = { profile, selected, openSelector: () => setShowPicker(true), createReport: () => void begin(), busy, reportModel: reportModelChoice };
 
   const workspace = (
     <section className="flex min-h-full min-w-0 flex-1 flex-col">
       <div className="flex-1 space-y-6 pb-4">
         {chat.messages.length === 0 && !currentReport && status === "idle"
-          ? <EmptyWorkspace selectIngredients={() => setShowPicker(true)} start={() => void begin()} blocked={!inScope(profile)} />
+          ? <EmptyWorkspace selectIngredients={() => setShowPicker(true)} start={() => void begin()} blocked={!inScope(profile)} reportModel={reportModelChoice} />
           : <>
             {chat.messages.length > 0 && <ChatThread messages={chat.messages} onAction={handleChatAction} onRetry={(prompt) => void chat.send(prompt)} onCopy={copyText} busy={busy} />}
             {status === "generating" && <div ref={reportSectionRef}><Processing current={generation.activeStep} hometown={profile.hometown} onStop={stopGeneration} /></div>}

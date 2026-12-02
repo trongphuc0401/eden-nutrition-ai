@@ -22,6 +22,7 @@ export const generationInputSchema = z.object({
   prompt: z.string().max(500, "Yêu cầu tối đa 500 ký tự").optional(),
   servings: z.number().int().min(1).max(4).default(1),
   locale: z.literal("vi-VN").default("vi-VN"),
+  model: z.string().max(64).optional(),
 });
 
 export type GenerationInput = z.infer<typeof generationInputSchema>;

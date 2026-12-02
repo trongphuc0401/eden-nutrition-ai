@@ -130,6 +130,7 @@ def generate_recipe(state: NutritionReportState) -> dict[str, Any]:
             *(request.get("rejectedIngredientIds") or []),
             *sorted(clinically_blocked_ids(analysis.get("condition_codes", []))),
         ],
+        model=request.get("model"),
     )
     proposal_payload = proposal.model_dump(mode="json")
     if proposal.unable_reason:

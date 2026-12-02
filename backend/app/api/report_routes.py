@@ -8,7 +8,10 @@ from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import FileResponse, StreamingResponse
 
 from app.api.auth_routes import require_user
+from app.config import settings
+from app.schemas.profile_schema import ProfileInput
 from app.schemas.report_schema import ReportConfirmationRequest, ReportCreatedResponse, ReportRequest, ReportStatusResponse
+from app.services.chat.models import default_report_model, list_chat_models, report_llm_enabled
 from app.services.report_job_service import TERMINAL, RateLimitError, report_job_service
 
 
@@ -37,6 +40,16 @@ def create_report(
         raise HTTPException(status_code=409, detail={"code": "idempotency_conflict", "message": str(error)}) from error
     except RuntimeError as error:
         raise HTTPException(status_code=503, detail={"code": "persistence_unavailable", "message": str(error)}) from error
+
+
+@router.get("/models")
+def report_models(user: dict = CurrentUser) -> dict:
+    return {
+        "models": list_chat_models(report=True),
+        "default": default_report_model(),
+        "enabled": report_llm_enabled(),
+        "mode": settings.report_recipe_mode,
+    }
 
 
 @router.get("/{report_id}", response_model=ReportStatusResponse)

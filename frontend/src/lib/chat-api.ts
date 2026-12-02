@@ -29,9 +29,16 @@ export type StoredMessage = {
 
 type SendInput = { message: string; threadId: string | null; profile: Profile; selectedIds: string[]; model?: string | null };
 
-export type ChatModel = { id: string; label: string; description: string };
+export type ChatModel = {
+  id: string;
+  label: string;
+  description: string;
+  provider?: "zai" | "openai";
+  free?: boolean;
+  available?: boolean;
+};
 /** `enabled` is false when the backend answers from data templates only; the model choice then has no effect. */
-export type ChatModelList = { models: ChatModel[]; default: string; enabled: boolean };
+export type ChatModelList = { models: ChatModel[]; default: string; enabled: boolean; mode?: string };
 
 /** The free models the backend allows for chat, or null when the list cannot be loaded. */
 export async function fetchChatModels(): Promise<ChatModelList | null> {

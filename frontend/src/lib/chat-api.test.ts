@@ -41,4 +41,19 @@ describe("streamChat", () => {
     await expect(streamChat({ message: "x", threadId: null, profile: defaultProfile, selectedIds: [] }, () => undefined))
       .rejects.toThrow("Phiên đăng nhập đã hết hạn");
   });
+
+  it("sends selected model id for report generation and fetches report models", async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ models: [{ id: "gpt-6-luna", label: "GPT-6 Luna", description: "fast", provider: "openai", free: false, available: false }], default: "glm-4.7-flash", enabled: false }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ report_id: "rpt_1", thread_id: "t1", run_id: "r1", status: "queued" }), { status: 202 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ report_id: "rpt_1", thread_id: "t1", run_id: "r1", status: "cancelled" }), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { fetchReportModels, generateReport } = await import("./report-api");
+    const list = await fetchReportModels();
+    expect(list?.models[0]?.id).toBe("gpt-6-luna");
+    await expect(generateReport({ profile: defaultProfile, ingredientIds: ["oi"], servings: 1, locale: "vi-VN", model: "gpt-6-sol" }, () => undefined))
+      .rejects.toThrow("cancelled");
+    const createBody = JSON.parse(fetchMock.mock.calls[1][1].body as string);
+    expect(createBody.model).toBe("gpt-6-sol");
+  });
 });

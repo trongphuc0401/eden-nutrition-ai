@@ -231,3 +231,88 @@ class AiTextNumberTests(unittest.TestCase):
             )
         self.assertNotIn("kcal", proposal.rationale)
         self.assertNotIn("mg", proposal.ingredients[0].reason)
+
+
+class OpenAIReportModelTests(unittest.TestCase):
+    def test_zai_fallback_list_never_includes_openai_models(self) -> None:
+        from app.services.recipe_generation_service import _models_to_try
+
+        models = _models_to_try()
+        self.assertNotIn("gpt-6-luna", models)
+        self.assertNotIn("gpt-6-sol", models)
+
+    def test_openai_model_without_key_fails_explicitly(self) -> None:
+        selected, _ = resolve_ingredients(["cam"])
+        with patch.object(settings, "report_recipe_mode", "zai"), patch.object(settings, "openai_api_key", None):
+            with self.assertRaises(RecipeGenerationError) as ctx:
+                generate_recipe_proposal(
+                    profile=PROFILE,
+                    selected=selected,
+                    servings=1,
+                    user_prompt="",
+                    allow_suggestions=False,
+                    rejected_ids=[],
+                    model="gpt-6-luna",
+                )
+        self.assertIn("OPENAI_API_KEY", str(ctx.exception))
+
+    def test_openai_luna_and_sol_call_openai_endpoint(self) -> None:
+        import io
+        import json as jsonlib
+
+        selected, _ = resolve_ingredients(["cam"])
+        captured: list[tuple[str, dict]] = []
+
+        def fake_urlopen(request, timeout):
+            captured.append((request.full_url, jsonlib.loads(request.data.decode("utf-8"))))
+            content = jsonlib.dumps(
+                {
+                    "title": "Sinh tố cam tươi",
+                    "ingredients": [{"ingredient_id": "cam", "amount": 150, "unit": "g", "reason": "giàu chất xơ"}],
+                    "suggested_ingredient_ids": [],
+                    "steps": ["Rửa cam.", "Cho cam vào máy xay.", "Xay mịn và dùng ngay."],
+                    "prep_minutes": 5,
+                    "rationale": "Phù hợp cho bữa phụ nhẹ.",
+                },
+                ensure_ascii=False,
+            )
+            return io.BytesIO(jsonlib.dumps({"choices": [{"message": {"content": content}}], "usage": {"total_tokens": 50}}).encode())
+
+        with patch.object(settings, "report_recipe_mode", "zai"), patch.object(settings, "openai_api_key", "sk-test"), \
+                patch("app.services.recipe_generation_service.urllib.request.urlopen", side_effect=fake_urlopen):
+            for model_id in ("gpt-6-luna", "gpt-6-sol"):
+                proposal, metadata = generate_recipe_proposal(
+                    profile=PROFILE,
+                    selected=selected,
+                    servings=1,
+                    user_prompt="ít ngọt",
+                    allow_suggestions=False,
+                    rejected_ids=[],
+                    model=model_id,
+                )
+                self.assertEqual(proposal.ai_provider, "openai")
+                self.assertEqual(proposal.ai_model, model_id)
+                self.assertEqual(metadata["mode"], "openai")
+
+        self.assertEqual(len(captured), 2)
+        for idx, model_id in enumerate(("gpt-6-luna", "gpt-6-sol")):
+            url, body = captured[idx]
+            self.assertEqual(url, "https://api.openai.com/v1/chat/completions")
+            self.assertEqual(body["model"], model_id)
+            self.assertEqual(body["reasoning_effort"], "none")
+            self.assertNotIn("thinking", body)
+
+    def test_report_models_endpoint_lists_luna_and_sol(self) -> None:
+        from fastapi.testclient import TestClient
+        from app.api.auth_routes import require_user
+        from app.main import app
+
+        app.dependency_overrides[require_user] = lambda: {"id": "report-user", "email": None}
+        try:
+            res = TestClient(app).get("/v1/reports/models")
+            self.assertEqual(res.status_code, 200)
+            ids = [m["id"] for m in res.json()["models"]]
+            self.assertIn("gpt-6-luna", ids)
+            self.assertIn("gpt-6-sol", ids)
+        finally:
+            app.dependency_overrides.clear()

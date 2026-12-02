@@ -1,3 +1,4 @@
+import type { ChatModelList } from "./chat-api";
 import type { GenerationInput } from "./contracts";
 import type { PendingConfirmation, Profile, RecipeProposal, Report } from "./types";
 import { apiUrl, httpErrorMessage, NETWORK_ERROR } from "./api";
@@ -146,6 +147,16 @@ async function waitForResult(reportId: string, onProgress: (step: number) => voi
   }
 }
 
+export async function fetchReportModels(): Promise<ChatModelList | null> {
+  try {
+    const response = await fetch(`${apiUrl}/v1/reports/models`, { credentials: "include" });
+    if (!response.ok) return null;
+    return (await response.json()) as ChatModelList;
+  } catch {
+    return null;
+  }
+}
+
 export async function generateReport(
   payload: GenerationInput,
   onProgress: (step: number) => void,
@@ -157,6 +168,7 @@ export async function generateReport(
     servings: payload.servings,
     prompt: payload.prompt ?? "",
     locale: payload.locale,
+    model: payload.model ?? undefined,
   };
   const created = await json<Created>("/v1/reports", {
     method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify(body),

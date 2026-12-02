@@ -8,7 +8,7 @@ const profile = {
 
 describe("frontend contracts", () => {
   it("accepts the generation payload sent to the backend", () => {
-    expect(generationInputSchema.safeParse({ profile, ingredientIds: ["oi"], prompt: "Ít đường" }).success).toBe(true);
+    expect(generationInputSchema.safeParse({ profile, ingredientIds: ["oi"], prompt: "Ít đường", model: "gpt-6-luna" }).success).toBe(true);
   });
 
   it("rejects incomplete body data and an empty ingredient list", () => {

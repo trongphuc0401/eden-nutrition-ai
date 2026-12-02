@@ -18,7 +18,8 @@ class Settings(BaseSettings):
     embedding_base_url: str | None = None
     embedding_dimensionality: int = 1536
     openai_api_key: str | None = None
-    openai_model: str = "gpt-4.1-mini"
+    openai_model: str = "gpt-6-luna"
+    openai_base_url: str = "https://api.openai.com/v1"
     openai_embedding_model: str = "text-embedding-3-small"
     zai_api_key: str | None = None
     zai_model: str = "glm-4.7-flash"

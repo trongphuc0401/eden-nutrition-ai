@@ -16,7 +16,9 @@ from urllib.error import HTTPError, URLError
 
 from app.config import settings
 from app.services.chat.intents import Intent
+from app.services.chat.models import get_model_spec
 from app.services.chat.tools import NUTRIENT_LABELS, ingredient_facts, profile_check, suggestions_for
+from app.services.llm_provider_utils import build_chat_completion_payload, provider_connection
 from app.services.personalization_service import describe
 
 DISCLAIMER = "Thông tin mang tính tham khảo, không thay thế tư vấn của bác sĩ hoặc chuyên gia dinh dưỡng."
@@ -279,19 +281,24 @@ SYSTEM_PROMPT = (
 
 
 def stream_answer(answer: Answer, message: str, history: list[dict[str, Any]], model: str | None = None) -> Iterator[str]:
-    """Yield answer text chunks: LLM stream in zai mode, otherwise the template text in small pieces."""
-    if settings.chat_mode.strip().lower() == "zai" and settings.zai_api_key:
-        produced = False
-        try:
-            for chunk in _zai_stream(answer, message, history, model or settings.zai_model):
-                produced = True
-                yield chunk
-            if produced:
-                return
-        except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError) as error:
-            if produced:
-                yield f"\n\n(Không thể hoàn tất câu trả lời: {type(error).__name__}.)"
-                return
+    """Yield answer text chunks: LLM stream when enabled and configured, otherwise the template text in small pieces."""
+    if settings.chat_mode.strip().lower() != "template":
+        spec = get_model_spec(model)
+        provider = spec["provider"]
+        _, api_key = provider_connection(provider)
+        if api_key:
+            produced = False
+            stream_fn = _openai_stream if provider == "openai" else _zai_stream
+            try:
+                for chunk in stream_fn(answer, message, history, spec["id"]):
+                    produced = True
+                    yield chunk
+                if produced:
+                    return
+            except (HTTPError, URLError, TimeoutError, OSError, ValueError, KeyError) as error:
+                if produced:
+                    yield f"\n\n(Không thể hoàn tất câu trả lời: {type(error).__name__}.)"
+                    return
     for piece in _chunks(answer.text):
         yield piece
 
@@ -302,25 +309,22 @@ def _chunks(text: str, size: int = 24) -> Iterator[str]:
         yield " ".join(words[start:start + size]) + (" " if start + size < len(words) else "")
 
 
-def _zai_stream(answer: Answer, message: str, history: list[dict[str, Any]], model: str) -> Iterator[str]:
+def _stream_chat_completion(provider: str, answer: Answer, message: str, history: list[dict[str, Any]], model: str) -> Iterator[str]:
+    base_url, api_key = provider_connection(provider)
+    if not api_key:
+        raise ValueError(f"{provider} API key is not configured.")
     turns = [{"role": item["role"], "content": item["content"][:1500]} for item in history[-settings.chat_history_messages:]]
-    payload = {
-        "model": model,
-        "stream": True,
-        # thinking adds ~30 s before the first word on the free flash models; the answer only rewrites a draft
-        "thinking": {"type": "disabled"},
-        "temperature": 0.3,
-        "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            *turns,
-            {"role": "user", "content": (f"Câu hỏi: {message[:800]}\n\nFACTS: {json.dumps(answer.facts, ensure_ascii=False, default=str)}"
-                                         f"\n\nDRAFT (đúng số liệu, hãy viết lại tự nhiên hơn):\n{answer.text}")},
-        ],
-    }
+    messages = [
+        {"role": "system", "content": SYSTEM_PROMPT},
+        *turns,
+        {"role": "user", "content": (f"Câu hỏi: {message[:800]}\n\nFACTS: {json.dumps(answer.facts, ensure_ascii=False, default=str)}"
+                                     f"\n\nDRAFT (đúng số liệu, hãy viết lại tự nhiên hơn):\n{answer.text}")},
+    ]
+    payload = build_chat_completion_payload(provider, model, messages, stream=True, temperature=0.3)
     request = urllib.request.Request(
-        f"{settings.zai_base_url.rstrip('/')}/chat/completions",
+        f"{base_url}/chat/completions",
         data=json.dumps(payload).encode("utf-8"), method="POST",
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {settings.zai_api_key}"},
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {api_key}"},
     )
     deadline = time.monotonic() + settings.report_model_timeout_seconds
     with urllib.request.urlopen(request, timeout=settings.report_model_timeout_seconds) as response:
@@ -336,3 +340,11 @@ def _zai_stream(answer: Answer, message: str, history: list[dict[str, Any]], mod
             delta = json.loads(data)["choices"][0].get("delta", {}).get("content")
             if delta:
                 yield delta
+
+
+def _zai_stream(answer: Answer, message: str, history: list[dict[str, Any]], model: str) -> Iterator[str]:
+    yield from _stream_chat_completion("zai", answer, message, history, model)
+
+
+def _openai_stream(answer: Answer, message: str, history: list[dict[str, Any]], model: str) -> Iterator[str]:
+    yield from _stream_chat_completion("openai", answer, message, history, model)

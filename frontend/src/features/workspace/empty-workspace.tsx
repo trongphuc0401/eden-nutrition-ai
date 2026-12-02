@@ -1,7 +1,11 @@
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
+import { ModelPicker } from "@/features/chat/model-picker";
+import type { ChatModelList } from "@/lib/chat-api";
 
-export function EmptyWorkspace({ selectIngredients, start, blocked }: { selectIngredients: () => void; start: () => void; blocked: boolean }) {
+type ReportModelChoice = { list: ChatModelList | null; value: string | null; onChange: (model: string) => void };
+
+export function EmptyWorkspace({ selectIngredients, start, blocked, reportModel }: { selectIngredients: () => void; start: () => void; blocked: boolean; reportModel?: ReportModelChoice }) {
   return (
     <div className="grid min-h-[420px] place-items-center rounded-card border border-dashed border-line bg-warm p-6 text-center">
       <div className="max-w-lg">
@@ -13,6 +17,19 @@ export function EmptyWorkspace({ selectIngredients, start, blocked }: { selectIn
           <Button onClick={selectIngredients}>Chọn nguyên liệu</Button>
           <Button variant="primary" onClick={start} disabled={blocked}>Tạo báo cáo PDF</Button>
         </div>
+        {reportModel?.list && reportModel.value && (
+          <div className="mt-4 inline-flex flex-wrap items-center justify-center gap-1.5 rounded-xl border border-line bg-card px-3 py-1.5 text-xs text-muted">
+            <span>Model báo cáo:</span>
+            <ModelPicker
+              models={reportModel.list.models}
+              value={reportModel.value}
+              onChange={reportModel.onChange}
+              aiEnabled={reportModel.list.enabled}
+              placement="up"
+              inactiveMessage="Máy chủ đang chạy chế độ mô phỏng (mock). Lựa chọn sẽ áp dụng khi bật chế độ AI cho báo cáo."
+            />
+          </div>
+        )}
       </div>
     </div>
   );

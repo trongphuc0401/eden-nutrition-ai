@@ -224,14 +224,24 @@ def test_thread_lifecycle_and_multi_sessions(client) -> None:
 
 
 
-def test_models_endpoint_lists_only_free_models(client) -> None:
+def test_models_endpoint_lists_supported_models(client, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "chat_mode", "zai")
+    monkeypatch.setattr(settings, "zai_api_key", "zai-key")
+    monkeypatch.setattr(settings, "openai_api_key", None)
     body = client.get("/v1/chat/models").json()
     ids = [model["id"] for model in body["models"]]
-    assert ids == ["glm-4.7-flash", "glm-4.5-flash"]
-    assert body["default"] in ids
+    assert ids == ["glm-4.7-flash", "glm-4.5-flash", "gpt-6-luna", "gpt-6-sol"]
+    assert body["default"] in {"glm-4.7-flash", "glm-4.5-flash"}
+    by_id = {model["id"]: model for model in body["models"]}
+    assert by_id["glm-4.7-flash"]["available"] is True
+    assert by_id["gpt-6-luna"]["available"] is False
+
+    monkeypatch.setattr(settings, "openai_api_key", "sk-test")
+    enabled_body = client.get("/v1/chat/models").json()
+    assert {m["id"]: m["available"] for m in enabled_body["models"]}["gpt-6-sol"] is True
 
 
-def test_chosen_model_is_sent_and_paid_models_are_refused(client, monkeypatch) -> None:
+def test_chosen_model_is_sent_and_unknown_models_are_refused(client, monkeypatch) -> None:
     monkeypatch.setattr(settings, "chat_mode", "zai")
     monkeypatch.setattr(settings, "zai_api_key", "test-key")
     sent: list[str] = []
@@ -246,3 +256,35 @@ def test_chosen_model_is_sent_and_paid_models_are_refused(client, monkeypatch) -
             assert response.status_code == 200
     assert sent[0] == "glm-4.5-flash"
     assert sent[1] != "glm-5.3" and sent[1] in {"glm-4.7-flash", "glm-4.5-flash"}
+
+
+def test_openai_luna_and_sol_stream_uses_openai_payload_and_falls_back_without_key(client, monkeypatch) -> None:
+    import io
+
+    monkeypatch.setattr(settings, "chat_mode", "zai")
+    monkeypatch.setattr(settings, "zai_api_key", None)
+    monkeypatch.setattr(settings, "openai_api_key", None)
+    fallback = client.post("/v1/chat", json={"message": "dinh dưỡng của cam", "profile": PROFILE, "model": "gpt-6-luna"})
+    assert fallback.status_code == 200 and "kcal" in fallback.text
+
+    captured: list[tuple[str, dict]] = []
+
+    def fake_urlopen(request, timeout):
+        captured.append((request.full_url, json.loads(request.data.decode("utf-8"))))
+        sse_bytes = b'data: {"choices":[{"delta":{"content":"Cam rat giau vitamin C."}}]}\n\ndata: [DONE]\n\n'
+        return io.BytesIO(sse_bytes)
+
+    monkeypatch.setattr(settings, "openai_api_key", "sk-test")
+    with patch("app.services.chat.composer.urllib.request.urlopen", side_effect=fake_urlopen):
+        for model_id in ("gpt-6-luna", "gpt-6-sol"):
+            res = client.post("/v1/chat", json={"message": "dinh dưỡng của cam", "profile": PROFILE, "model": model_id})
+            assert res.status_code == 200
+            assert "Cam rat giau vitamin C." in res.text
+
+    assert len(captured) == 2
+    for idx, model_id in enumerate(("gpt-6-luna", "gpt-6-sol")):
+        url, payload = captured[idx]
+        assert url == "https://api.openai.com/v1/chat/completions"
+        assert payload["model"] == model_id
+        assert payload["reasoning_effort"] == "none"
+        assert "thinking" not in payload

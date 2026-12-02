@@ -44,7 +44,7 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
             </span>
             <h2 id={`report-${report.id}`} className="mt-3 text-2xl font-semibold text-strong">{report.name}</h2>
             <p className="mt-1 text-sm text-muted">
-              {detail?.servingMl ? `≈ ${detail.servingMl} ml · ` : ""}{detail?.servings ?? 1} khẩu phần{detail?.mealContext ? ` · ${detail.mealContext.toLowerCase()}` : ""} · {report.createdAt} · Phiên bản {report.version}
+              {detail?.servingMl ? `≈ ${detail.servingMl} ml · ` : ""}{detail?.servings ?? 1} khẩu phần{detail?.mealContext ? ` · ${detail.mealContext.toLowerCase()}` : ""} · {report.createdAt} · Phiên bản {report.version}{report.aiModel && report.aiModel !== "deterministic-test-proposal" ? ` · Model ${report.aiModel}` : ""}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">

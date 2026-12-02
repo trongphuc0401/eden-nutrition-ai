@@ -52,6 +52,7 @@ class ReportRequest(BaseModel):
     allowSuggestions: bool = True
     confirmedIngredientIds: list[str] = Field(default_factory=list, max_length=4)
     rejectedIngredientIds: list[str] = Field(default_factory=list, max_length=4)
+    model: str | None = Field(default=None, max_length=64)
 
     model_config = {"populate_by_name": True}
 
