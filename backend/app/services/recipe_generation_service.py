@@ -140,7 +140,7 @@ def recommend_ingredients(
     def _score(item: dict[str, Any]) -> tuple[int, int, str]:
         per_100g = item.get("per_100g") or {}
         known = sum(v is not None for v in per_100g.values())
-        score = known * 2
+        score = known * 3 + (3 if per_100g.get("sugar") is not None else 0)
         slug = item["ingredient_id"]
         name_slug = slugify(item.get("name") or "")
         if slug in pref_set or name_slug in pref_set:
@@ -150,6 +150,7 @@ def recommend_ingredients(
             score += 6
         sugar = per_100g.get("sugar")
         fat = per_100g.get("fat")
+        protein = per_100g.get("protein")
         if ("it-ngot" in pref_set or "it-duong" in pref_set or "chua-nhe" in pref_set) and sugar is not None:
             score += 4 if sugar <= 9 else -2
         if ("ngot-diu" in pref_set or "ngot" in pref_set) and sugar is not None:
@@ -160,6 +161,8 @@ def recommend_ingredients(
             score += 4 if fat >= 1.5 else 0
         if "thanh-mat" in pref_set and any(k in slug for k in ("dua-chuot", "thanh-long", "buoi", "cam", "oi", "dua-hau", "can-tay")):
             score += 5
+        if item.get("category", "fruit") != "fruit" and protein is not None and float(protein) >= 2.5 and (fat is None or float(fat) <= 5.0):
+            score += 4
         return (score, 1 if item.get("category") == "fruit" else 0, item["name"])
 
     candidates = [
@@ -231,17 +234,33 @@ def _mock_proposal(selected: list[dict[str, Any]], servings: int, profile: dict[
     )
 
 
+_COMPACT_NUTRIENT_KEYS = (
+    ("calories", "kcal"),
+    ("protein", "protein_g"),
+    ("carbohydrate", "carb_g"),
+    ("fat", "fat_g"),
+    ("fiber", "fiber_g"),
+    ("sugar", "sugar_g"),
+    ("sodium", "sodium_mg"),
+)
+
+
 def _compact_per_100g(item: dict[str, Any]) -> dict[str, float]:
     per = item.get("per_100g") or {}
-    keys = (("calories", "kcal"), ("protein", "protein_g"), ("fiber", "fiber_g"), ("sugar", "sugar_g"), ("fat", "fat_g"))
-    return {label: round(float(per[key]), 1) for key, label in keys if per.get(key) is not None}
+    return {label: round(float(per[key]), 1) for key, label in _COMPACT_NUTRIENT_KEYS if per.get(key) is not None}
+
+
+def _missing_nutrients(item: dict[str, Any]) -> list[str]:
+    per = item.get("per_100g") or {}
+    return [label for key, label in _COMPACT_NUTRIENT_KEYS if per.get(key) is None]
 
 
 def _threshold_summary(plan: dict[str, Any] | None) -> list[dict[str, Any]]:
     from app.services.personalization_service import personal_thresholds
+    from app.services import report_enrichment as enrichment
 
     rules = personal_thresholds(load_thresholds(), plan)
-    return [
+    summary: list[dict[str, Any]] = [
         {
             "nutrient": r["nutrient"],
             "unit": r.get("unit", ""),
@@ -251,6 +270,21 @@ def _threshold_summary(plan: dict[str, Any] | None) -> list[dict[str, Any]]:
         }
         for r in rules
     ]
+    by_absolute = {row["nutrient"]: row for row in summary if row["basis"] == "absolute"}
+    for ref in enrichment.reference_ranges({}, plan):
+        key = ref["nutrient"]
+        lo_ref, hi_ref = ref.get("minimum"), ref.get("maximum")
+        existing = by_absolute.get(key)
+        if existing is None:
+            entry = {"nutrient": key, "unit": ref.get("unit", ""), "basis": "absolute", "min": lo_ref, "max": hi_ref}
+            summary.append(entry)
+            by_absolute[key] = entry
+            continue
+        lo = max(x for x in (existing["min"], lo_ref) if x is not None) if (existing["min"] is not None or lo_ref is not None) else None
+        hi = min(x for x in (existing["max"], hi_ref) if x is not None) if (existing["max"] is not None or hi_ref is not None) else None
+        if lo is None or hi is None or lo <= hi:
+            existing["min"], existing["max"] = lo, hi
+    return summary
 
 
 def _prompt(
@@ -271,9 +305,12 @@ def _prompt(
         item for item in _canonical_catalog()
         if item["ingredient_id"] not in blocked and item["ingredient_id"] not in rejected_ids
     ]
-    # Most complete, in-season data first so the 80-item cap drops the weakest candidates.
+    # Keep user-selected items first, then most complete (with sugar present) & in-season data before the 80-item cap.
+    selected_set = set(selected_ids)
     candidates.sort(key=lambda item: (
+        item["ingredient_id"] not in selected_set,
         -sum(value is not None for value in item["per_100g"].values()),
+        item["per_100g"].get("sugar") is None,
         month not in (months_for(item, scope) or [month]),
     ))
     catalog = [
@@ -284,6 +321,7 @@ def _prompt(
             "nutrition_data_available": any(value is not None for value in item["per_100g"].values()),
             "per_100g": _compact_per_100g(item),
             "units": ["g", "ml"] if ml_supported(item) else ["g"],
+            **({"missing_nutrients": missing} if (missing := _missing_nutrients(item)) else {}),
             **({"in_season": month in months_for(item, scope)} if months_for(item, scope) else {}),
         }
         for item in candidates
@@ -315,7 +353,9 @@ def _prompt(
             "Chỉ dùng ingredient_id có trong catalog. Không tự viết số calories/macro trong văn bản rationale hoặc reason.",
             "Mỗi nguyên liệu chỉ dùng đơn vị nằm trong 'units' của catalog (chất lỏng không có mật độ phải cân bằng g).",
             "Không dùng nguyên liệu bị chặn. Tổng tối đa 8 nguyên liệu; lượng là toàn bộ công thức.",
-            "Dựa vào số liệu per_100g trong catalog để chọn nguyên liệu và định lượng sao cho tổng 1 khẩu phần đạt các ngưỡng dinh dưỡng mục tiêu (đủ protein & chất xơ, không vượt đường/béo).",
+            "Dựa vào số liệu per_100g trong catalog để tự tính nhẩm tổng mỗi khẩu phần (amount/100 * per_100g) sao cho nằm trong toàn bộ các ngưỡng mục tiêu: đúng khoảng năng lượng, đủ protein & chất xơ, không vượt ngưỡng chất béo/đường/tinh bột.",
+            "Với nguyên liệu giàu béo hoặc năng lượng cao (hạt chia, các loại hạt, bơ, yến mạch), chỉ dùng lượng nhỏ (khoảng 10–30 g mỗi ly). Nếu được bổ sung và không dị ứng, ưu tiên nền giàu đạm ít béo (như sữa đậu nành không đường, sữa chua không đường) để đủ đạm.",
+            "Khi tự chọn nguyên liệu (chưa bị khóa bởi lựa chọn của người dùng), ưu tiên nguyên liệu không thiếu dữ liệu (tránh các món có missing_nutrients chứa sugar_g nếu có lựa chọn thay thế phù hợp).",
             "Nếu input không đủ hoặc không thể tạo công thức hợp lệ, điền unable_reason.",
             f"Có thể đề nghị bổ sung: {allow_suggestions}. Mọi ID bổ sung phải có trong suggested_ingredient_ids.",
             *(
@@ -569,6 +609,69 @@ def validate_proposal(
     return list(dict.fromkeys(errors))
 
 
+def _nutrition_feedback(
+    proposal: RecipeProposal,
+    profile: dict[str, Any],
+    servings: int,
+) -> tuple[int, RecipeProposal, list[str]]:
+    """Evaluate a structurally valid proposal against personal reference ranges after bounded amount tuning.
+
+    Returns (violation_count, tuned_proposal, actionable_feedback_messages). Used only when the AI chose all
+    ingredients freely so a genuinely unbalanced combo gets one chance to rebalance.
+    """
+    from app.services import report_enrichment as enrichment
+    from app.services.recipe_optimizer import optimize_amounts
+    from app.services.report_calculation_service import calculate_nutrition
+    from app.services.report_data_service import resolve_ingredients
+
+    resolved, unknown = resolve_ingredients([item.ingredient_id for item in proposal.ingredients])
+    if unknown:
+        return 0, proposal, []
+    by_id = {item["ingredient_id"]: item for item in resolved}
+    draft = {
+        "title": proposal.title,
+        "servings": max(int(servings), 1),
+        "ingredients": [
+            {**by_id[item.ingredient_id], "amount": item.amount, "unit": item.unit}
+            for item in proposal.ingredients
+        ],
+    }
+    plan = energy_plan(profile)
+    totals = calculate_nutrition(draft)["totals"]
+    ranges = enrichment.reference_ranges(totals, plan)
+    rules = []
+    for item in ranges:
+        lo, hi = item.get("minimum"), item.get("maximum")
+        comp = "between" if lo is not None and hi is not None else ("gte" if lo is not None else "lte")
+        rules.append({
+            "nutrient": item["nutrient"], "unit": item.get("unit", ""), "minimum": lo, "maximum": hi,
+            "comparator": comp, "basis": "absolute",
+        })
+    optimized = optimize_amounts(draft, rules, allow_partial=True)
+    tuned_proposal = proposal
+    if optimized["status"] == "improved":
+        tuned_items = [
+            item.model_copy(update={"amount": amt})
+            for item, amt in zip(proposal.ingredients, optimized["amounts"])
+        ]
+        tuned_proposal = proposal.model_copy(update={"ingredients": tuned_items})
+        draft = {
+            **draft,
+            "ingredients": [{**item, "amount": amt} for item, amt in zip(draft["ingredients"], optimized["amounts"])],
+        }
+        totals = calculate_nutrition(draft)["totals"]
+        ranges = enrichment.reference_ranges(totals, plan)
+    findings = enrichment.range_findings(totals, ranges)
+    messages: list[str] = []
+    for row in findings:
+        label = enrichment.RANGE_LABELS.get(row["nutrient"], row["nutrient"])
+        if row["direction"] == "high":
+            messages.append(f"{label} vẫn vượt ngưỡng sau khi chỉnh định lượng ({row['value']} > {row['limit']}); hãy giảm hoặc đổi nguyên liệu giàu {label.lower()}.")
+        else:
+            messages.append(f"{label} chưa đạt ngưỡng ({row['value']} < {row['limit']}); hãy bổ sung nguyên liệu giàu {label.lower()}.")
+    return len(findings), tuned_proposal, messages
+
+
 def generate_recipe_proposal(
     *,
     profile: dict[str, Any],
@@ -598,6 +701,7 @@ def generate_recipe_proposal(
     usage: dict[str, Any] = {}
     selected_ids = {item["ingredient_id"] for item in selected}
     last_valid_shape: RecipeProposal | None = None
+    best_valid: tuple[int, RecipeProposal, dict[str, Any]] | None = None
     deadline = time.monotonic() + settings.report_job_active_timeout_seconds
     for repair_count in range(settings.report_recipe_max_repairs + 1):
         prompt_text = _prompt(profile, selected, servings, user_prompt, allow_suggestions, rejected_ids, feedback)
@@ -623,15 +727,32 @@ def generate_recipe_proposal(
             continue
         proposal = _repair_mechanical(_sync_suggestions(proposal, selected_ids), profile, selected_ids, allow_suggestions)
         feedback = validate_proposal(proposal, profile, selected_ids, allow_suggestions)
-        if not feedback:
-            return _clean_ai_text(proposal), {"mode": provider, "usage": usage, "repairs": repair_count,
-                                              "requested_model": target_model, "fallback_model": used_model != target_model}
-        if all(error.startswith(_STEP_ERRORS) for error in feedback):
+        generic_steps = False
+        if feedback and all(error.startswith(_STEP_ERRORS) for error in feedback):
             # the ingredient list passed every check; only the free-text steps did not -> use neutral steps
             proposal = _with_generic_steps(proposal)
-            if not validate_proposal(proposal, profile, selected_ids, allow_suggestions):
-                return _clean_ai_text(proposal), {"mode": provider, "usage": usage, "repairs": repair_count, "generic_steps": True}
+            feedback = validate_proposal(proposal, profile, selected_ids, allow_suggestions)
+            generic_steps = not feedback
+        if not feedback:
+            meta = {
+                "mode": provider, "usage": usage, "repairs": repair_count,
+                "requested_model": target_model, "fallback_model": used_model != target_model,
+                **({"generic_steps": True} if generic_steps else {}),
+            }
+            if not selected_ids and allow_suggestions and not proposal.unable_reason:
+                violations, tuned_proposal, nutrition_feedback = _nutrition_feedback(proposal, profile, servings)
+                if best_valid is None or violations < best_valid[0]:
+                    best_valid = (violations, tuned_proposal, meta)
+                if violations > 0 and repair_count < settings.report_recipe_max_repairs:
+                    feedback = nutrition_feedback
+                    continue
+                chosen = best_valid[1] if best_valid is not None else tuned_proposal
+                chosen_meta = best_valid[2] if best_valid is not None else meta
+                return _clean_ai_text(chosen), chosen_meta
+            return _clean_ai_text(proposal), meta
         last_valid_shape = proposal
+    if best_valid is not None:
+        return _clean_ai_text(best_valid[1]), best_valid[2]
     provider_label = "OpenAI" if provider == "openai" else "Z.AI"
     detail = "; ".join((feedback or [])[:3])
     if last_valid_shape is None:

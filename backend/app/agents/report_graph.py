@@ -20,7 +20,7 @@ from app.services.pdf_storage import pdf_storage
 from app.services.report_calculation_service import calculate_nutrition
 from app.services.personalization_service import describe, energy_plan, personal_thresholds, region_scope
 from app.services import report_calculation_service
-from app.services.report_data_service import reference_metadata, resolve_ingredients, slugify
+from app.services.report_data_service import load_cover_images, reference_metadata, resolve_ingredients, slugify
 from app.services.recipe_generation_service import blocked_ingredient_ids, clean_rationale, generate_recipe_proposal
 from app.services.recipe_optimizer import optimize_amounts
 from app.services import report_enrichment as enrichment
@@ -204,15 +204,75 @@ def _calculate(state: NutritionReportState, recipe: dict[str, Any]) -> dict[str,
     plan = state.get("profile_analysis", {}).get("energy_plan")
     calculation = calculate_nutrition(recipe)
     if plan:
-        calculation["assumptions"] = list(dict.fromkeys([*plan["assumptions"], *calculation["assumptions"]]))[:5]
+        calculation["assumptions"] = list(dict.fromkeys([*(plan.get("assumptions") or []), *calculation["assumptions"]]))[:5]
     return calculation
 
 
-def _optimizer_targets(state: NutritionReportState) -> list[list[dict[str, Any]]]:
-    """Threshold sets the adjuster tries: the user's calorie window first, then the plain research rules."""
+def _ui_range_rules(state: NutritionReportState, totals: dict[str, float | None]) -> list[dict[str, Any]]:
+    """Reference ranges shown in the UI ('Trong 1 ly có gì?'), shaped as optimizer rules."""
+    plan = state.get("profile_analysis", {}).get("energy_plan")
+    rules: list[dict[str, Any]] = []
+    for item in enrichment.reference_ranges(totals, plan):
+        minimum, maximum = item.get("minimum"), item.get("maximum")
+        if minimum is not None and maximum is not None:
+            comparator = "between"
+        elif minimum is not None:
+            comparator = "gte"
+        elif maximum is not None:
+            comparator = "lte"
+        else:
+            continue
+        rules.append({
+            "nutrient": item["nutrient"],
+            "label": enrichment.RANGE_LABELS.get(item["nutrient"], item["nutrient"]),
+            "unit": item.get("unit", ""),
+            "minimum": minimum,
+            "maximum": maximum,
+            "comparator": comparator,
+            "basis": "absolute",
+        })
+    return rules
+
+
+def _merge_rules(primary: list[dict[str, Any]], extra: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Combine research/personal rules with UI reference ranges, keeping the stricter absolute bounds."""
+    merged = [dict(rule) for rule in primary]
+    by_absolute = {
+        rule["nutrient"]: rule for rule in merged if rule.get("basis", "absolute") == "absolute" and rule.get("nutrient")
+    }
+    for rule in extra:
+        key = rule["nutrient"]
+        existing = by_absolute.get(key)
+        if existing is None:
+            new_rule = dict(rule)
+            merged.append(new_rule)
+            by_absolute[key] = new_rule
+            continue
+        lo_a, lo_b = existing.get("minimum"), rule.get("minimum")
+        hi_a, hi_b = existing.get("maximum"), rule.get("maximum")
+        low = max(x for x in (lo_a, lo_b) if x is not None) if (lo_a is not None or lo_b is not None) else None
+        high = min(x for x in (hi_a, hi_b) if x is not None) if (hi_a is not None or hi_b is not None) else None
+        if low is not None and high is not None and low > high:
+            continue
+        existing["minimum"] = low
+        existing["maximum"] = high
+        existing["comparator"] = (
+            "between" if low is not None and high is not None else ("gte" if low is not None else "lte")
+        )
+    return merged
+
+
+def _optimizer_targets(state: NutritionReportState, totals: dict[str, float | None]) -> list[list[dict[str, Any]]]:
+    """Try strict combined targets (personal + UI reference ranges) first, then personal, then research rules."""
     research = report_calculation_service.load_thresholds()  # via the module so swapped thresholds are seen
     personal = personal_thresholds(research, state.get("profile_analysis", {}).get("energy_plan"))
-    return [personal, research] if personal != research else [research]
+    combined = _merge_rules(personal, _ui_range_rules(state, totals))
+    candidates: list[list[dict[str, Any]]] = [combined]
+    if personal != combined:
+        candidates.append(personal)
+    if research != personal:
+        candidates.append(research)
+    return candidates
 
 
 def _outside_personal_window(state: NutritionReportState, calculation: dict[str, Any]) -> float:
@@ -234,6 +294,24 @@ def _review_thresholds(calculation: dict[str, Any]) -> list[str]:
     return [item["nutrient"] for item in calculation["thresholds"] if item["status"] == "review"]
 
 
+def _failing_ui_ranges(state: NutritionReportState, calculation: dict[str, Any]) -> list[dict[str, Any]]:
+    plan = state.get("profile_analysis", {}).get("energy_plan")
+    ranges = enrichment.reference_ranges(calculation["totals"], plan)
+    return enrichment.range_findings(calculation["totals"], ranges)
+
+
+def _range_excess(state: NutritionReportState, calculation: dict[str, Any]) -> float:
+    """Penalty for values outside UI reference ranges (skipping protein deficit, which fixed ingredients cannot invent)."""
+    findings = _failing_ui_ranges(state, calculation)
+    total = _outside_personal_window(state, calculation)
+    for row in findings:
+        if row["nutrient"] == "protein" and row["direction"] == "low":
+            continue
+        limit = max(float(row["limit"]), 1.0)
+        total += abs(float(row["value"]) - float(row["limit"])) / limit
+    return round(total, 6)
+
+
 def _amount_rows(recipe: dict[str, Any]) -> list[dict[str, Any]]:
     return [
         {"ingredient_id": item["ingredient_id"], "name": item["name"], "amount": item["amount"], "unit": item["unit"]}
@@ -242,28 +320,32 @@ def _amount_rows(recipe: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def adjust_recipe_amounts(state: NutritionReportState) -> dict[str, Any]:
-    """Try to bring failing thresholds into range by re-weighing the chosen ingredients (max 2 rounds)."""
+    """Try to bring failing thresholds and UI reference ranges into bounds by re-weighing ingredients (max 2 rounds)."""
     original_recipe = state["recipe_draft"]
     original_calculation = state["nutrition_calculation"]
-    failing = _review_thresholds(original_calculation)
+    failing_research = _review_thresholds(original_calculation)
+    failing_ranges = _failing_ui_ranges(state, original_calculation)
+    failing_range_labels = [enrichment.RANGE_LABELS.get(row["nutrient"], row["nutrient"]) for row in failing_ranges]
+    failing = list(dict.fromkeys([*failing_research, *failing_range_labels]))
     if not failing:
         return {}
     metadata = dict(state.get("execution_metadata", {}))
-    if original_calculation["missing_data"] or any(
-        item["status"] == "unknown" for item in original_calculation["thresholds"]
-    ):
+    totals = original_calculation["totals"]
+    known_failing = bool(failing_research) or any(totals.get(row["nutrient"]) is not None for row in failing_ranges)
+    if not known_failing or all(totals.get(key) is None for key in totals):
         metadata["recipe_adjustment"] = {"applied": False, "reason": "missing_data", "rounds": 0}
         return {"execution_metadata": metadata}
 
     recipe, calculation, rounds, reason = original_recipe, original_calculation, 0, "no_improvement"
-    def score(calc: dict[str, Any]) -> tuple[int, float]:
-        # research rules first; among equally good recipes, the one closest to the user's calorie window
-        return len(_review_thresholds(calc)), _outside_personal_window(state, calc)
+
+    def score(calc: dict[str, Any]) -> tuple[int, int, float]:
+        # Research rules first, then UI reference ranges passing count, then personal window / excess distance.
+        return len(_review_thresholds(calc)), len(_failing_ui_ranges(state, calc)), _range_excess(state, calc)
 
     for _ in range(MAX_ADJUSTMENT_ROUNDS):
         best: tuple[dict[str, Any], dict[str, Any]] | None = None
-        for targets in _optimizer_targets(state):
-            result = optimize_amounts(recipe, targets)
+        for targets in _optimizer_targets(state, calculation["totals"]):
+            result = optimize_amounts(recipe, targets, allow_partial=True)
             if result["status"] != "improved":
                 reason = result["reason"]
                 continue
@@ -274,25 +356,38 @@ def adjust_recipe_amounts(state: NutritionReportState) -> dict[str, Any]:
                 ],
             }
             candidate_calculation = _calculate(state, candidate)
+            if (
+                len(_review_thresholds(candidate_calculation)) >= len(_review_thresholds(calculation)) > 0
+                and (
+                    not any(row["direction"] == "high" for row in _failing_ui_ranges(state, calculation))
+                    or _outside_personal_window(state, candidate_calculation) > _outside_personal_window(state, calculation)
+                )
+            ):
+                continue
             if best is None or score(candidate_calculation) < score(best[1]):
                 best = (candidate, candidate_calculation)
         if best is None or score(best[1]) >= score(calculation):
             break
         recipe, calculation, rounds = best[0], best[1], rounds + 1
-        if not _review_thresholds(calculation):
+        if not _review_thresholds(calculation) and not _failing_ui_ranges(state, calculation):
             break
 
     if rounds == 0:
         metadata["recipe_adjustment"] = {"applied": False, "reason": reason, "rounds": 0, "failing_thresholds": failing}
         return {"execution_metadata": metadata}
-    remaining = _review_thresholds(calculation)
+    remaining_research = _review_thresholds(calculation)
+    remaining_ranges = [
+        enrichment.RANGE_LABELS.get(row["nutrient"], row["nutrient"]) for row in _failing_ui_ranges(state, calculation)
+    ]
     metadata["recipe_adjustment"] = {
         "applied": True,
         "rounds": rounds,
         "before": _amount_rows(original_recipe),
         "after": _amount_rows(recipe),
-        "fixed_thresholds": [name for name in failing if name not in remaining],
-        "remaining_thresholds": remaining,
+        "fixed_thresholds": [name for name in failing_research if name not in remaining_research],
+        "remaining_thresholds": remaining_research,
+        "fixed_ranges": [name for name in failing_range_labels if name not in remaining_ranges],
+        "remaining_ranges": remaining_ranges,
     }
     return {"recipe_draft": recipe, "nutrition_calculation": calculation, "execution_metadata": metadata}
 
@@ -367,9 +462,16 @@ def _compose(state: NutritionReportState, force_warning: bool) -> dict[str, Any]
             "source_region": item.get("source_region", "unknown"), "source_per_100g": item.get("per_100g", {}),
             "season": enrichment.ingredient_season(item, month),
             "substitution_for": enrichment.substitution_for(item, snapshot["allergies"]),
+            "image_url": item.get("image_url") if item.get("image_status") != "rejected" else None,
+            "color_group": enrichment.infer_color_group(item),
         }
         for item in recipe["ingredients"][:8]
     ]
+    cover = enrichment.select_report_cover(
+        recipe["ingredients"][:8],
+        load_cover_images(),
+        seed_key=state["report_id"],
+    )
     allergy_blocked = blocked_ingredient_ids({"allergies": snapshot["allergies"]}) if snapshot["allergies"] else set()
     allergens = enrichment.allergen_check(snapshot["allergies"], recipe["ingredients"][:8], allergy_blocked)
     data_checks = [*calculation.get("corrections", []), *enrichment.consistency_checks(calculation["totals"])]
@@ -401,8 +503,12 @@ def _compose(state: NutritionReportState, force_warning: bool) -> dict[str, Any]
     adjustment = state.get("execution_metadata", {}).get("recipe_adjustment") or {}
     adjustment_note = ""
     if adjustment.get("applied"):
-        fixed = ", ".join(adjustment["fixed_thresholds"])
-        adjustment_note = f"Định lượng đã được tự động điều chỉnh (giữ nguyên nguyên liệu) để đạt ngưỡng: {fixed}. "
+        fixed = ", ".join(dict.fromkeys([*(adjustment.get("fixed_thresholds") or []), *(adjustment.get("fixed_ranges") or [])]))
+        adjustment_note = (
+            f"Định lượng đã được tự động điều chỉnh (giữ nguyên nguyên liệu) để đạt ngưỡng: {fixed}. "
+            if fixed
+            else "Định lượng đã được tự động điều chỉnh (giữ nguyên nguyên liệu) để gần mục tiêu cá nhân hơn. "
+        )
     plan = state.get("profile_analysis", {}).get("energy_plan")
     plan_note = describe(plan)
     calories = calculation["totals"].get("calories")
@@ -462,6 +568,7 @@ def _compose(state: NutritionReportState, force_warning: bool) -> dict[str, Any]
             key: state.get("execution_metadata", {}).get(key)
             for key in ("ai_provider", "ai_model", "prompt_version", "repair_count")
         },
+        **cover,
     )
     return {"report_document": document.model_dump(mode="json"), "decision": decision}
 
