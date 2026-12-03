@@ -14,6 +14,7 @@ import {
   type ChatCard,
   type ChatModelList,
   type ChatThreadSummary,
+  type StoredMessage,
 } from "@/lib/chat-api";
 import type { Profile } from "@/lib/types";
 
@@ -57,6 +58,25 @@ function writeModel(model: string): void {
 }
 
 const newId = () => (typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : String(Date.now() + Math.random()));
+
+function mapStoredMessages(stored: StoredMessage[]): ChatMessage[] {
+  let lastUserPrompt: string | undefined;
+  return stored.map((message) => {
+    if (message.role === "user") lastUserPrompt = message.content;
+    return {
+      id: String(message.id),
+      role: message.role,
+      text: message.content,
+      steps: [],
+      state: "done",
+      cards: message.metadata.cards ?? [],
+      actions: message.metadata.actions ?? [],
+      dataSource: message.metadata.data_source,
+      datasetVersion: message.metadata.dataset_version,
+      prompt: lastUserPrompt,
+    };
+  });
+}
 
 /** `enabled` once a user is signed in: threads live on the backend per account. */
 export function useChat({ profile, selectedIds, enabled }: { profile: Profile; selectedIds: string[]; enabled: boolean }) {
@@ -107,11 +127,7 @@ export function useChat({ profile, selectedIds, enabled }: { profile: Profile; s
       setThreadId(detail.thread_id);
       setThreadTitle(detail.title ?? null);
       setThreadReportId(detail.report_id ?? null);
-      setMessages(detail.messages.map((message) => ({
-        id: String(message.id), role: message.role, text: message.content, steps: [], state: "done",
-        cards: message.metadata.cards ?? [], actions: message.metadata.actions ?? [],
-        dataSource: message.metadata.data_source, datasetVersion: message.metadata.dataset_version,
-      })));
+      setMessages(mapStoredMessages(detail.messages));
     }).catch(() => undefined);
   }, [enabled, refreshThreads]);
 
@@ -126,11 +142,7 @@ export function useChat({ profile, selectedIds, enabled }: { profile: Profile; s
     setThreadTitle(detail.title ?? null);
     setThreadReportId(detail.report_id ?? null);
     writeThread(detail.thread_id);
-    setMessages(detail.messages.map((message) => ({
-      id: String(message.id), role: message.role, text: message.content, steps: [], state: "done",
-      cards: message.metadata.cards ?? [], actions: message.metadata.actions ?? [],
-      dataSource: message.metadata.data_source, datasetVersion: message.metadata.dataset_version,
-    })));
+    setMessages(mapStoredMessages(detail.messages));
   }, []);
 
   const newThread = useCallback(async (initialTitle = "Đoạn chat mới") => {
@@ -154,7 +166,8 @@ export function useChat({ profile, selectedIds, enabled }: { profile: Profile; s
   }, [enabled, refreshThreads]);
 
   const removeThread = useCallback(async (targetThreadId: string) => {
-    await apiDeleteThread(targetThreadId);
+    const ok = await apiDeleteThread(targetThreadId);
+    if (!ok) throw new Error("Không xóa được phiên chat. Vui lòng thử lại.");
     await refreshThreads();
     if (threadId === targetThreadId) {
       setMessages([]);
@@ -182,15 +195,7 @@ export function useChat({ profile, selectedIds, enabled }: { profile: Profile; s
   const update = (id: string, change: (message: ChatMessage) => ChatMessage) =>
     setMessages((all) => all.map((message) => (message.id === id ? change(message) : message)));
 
-  const send = useCallback(async (text: string) => {
-    const question = text.trim();
-    if (!question || abortRef.current) return;
-    const assistantId = newId();
-    setMessages((all) => [
-      ...all,
-      { id: newId(), role: "user", text: question, steps: [], state: "done", cards: [], actions: [], prompt: question },
-      { id: assistantId, role: "assistant", text: "", steps: ["Đang gửi câu hỏi…"], state: "streaming", cards: [], actions: [], prompt: question },
-    ]);
+  const runStream = useCallback(async (question: string, assistantId: string) => {
     const controller = new AbortController();
     abortRef.current = controller;
     try {
@@ -230,9 +235,41 @@ export function useChat({ profile, selectedIds, enabled }: { profile: Profile; s
         error: aborted ? undefined : error instanceof Error ? error.message : "Trợ lý chưa trả lời được. Bạn có thể thử lại.",
       }));
     } finally {
-      abortRef.current = null;
+      if (abortRef.current === controller) abortRef.current = null;
     }
   }, [profile, selectedIds, threadId, model, refreshThreads]);
+
+  const send = useCallback(async (text: string) => {
+    const question = text.trim();
+    if (!question || abortRef.current) return;
+    const assistantId = newId();
+    setMessages((all) => [
+      ...all,
+      { id: newId(), role: "user", text: question, steps: [], state: "done", cards: [], actions: [], prompt: question },
+      { id: assistantId, role: "assistant", text: "", steps: ["Đang gửi câu hỏi…"], state: "streaming", cards: [], actions: [], prompt: question },
+    ]);
+    await runStream(question, assistantId);
+  }, [runStream]);
+
+  const retry = useCallback(async (prompt: string, targetAssistantId?: string) => {
+    const question = prompt.trim();
+    if (!question || abortRef.current) return;
+    const last = messages[messages.length - 1];
+    if (targetAssistantId && last?.id === targetAssistantId && (last.state === "error" || last.state === "stopped")) {
+      update(targetAssistantId, (m) => ({
+        ...m,
+        text: "",
+        steps: ["Đang gửi lại câu hỏi…"],
+        state: "streaming",
+        cards: [],
+        actions: [],
+        error: undefined,
+      }));
+      await runStream(question, targetAssistantId);
+      return;
+    }
+    await send(question);
+  }, [messages, runStream, send]);
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
@@ -262,6 +299,7 @@ export function useChat({ profile, selectedIds, enabled }: { profile: Profile; s
     renameThreadTitle,
     linkReport,
     send,
+    retry,
     stop,
     reset,
   };

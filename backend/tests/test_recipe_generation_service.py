@@ -395,3 +395,11 @@ class MechanicalRepairTests(unittest.TestCase):
             )
         self.assertGreaterEqual(len(proposal.ingredients), 2)
         self.assertEqual(set(proposal.suggested_ingredient_ids), {item.ingredient_id for item in proposal.ingredients})
+
+    def test_prompt_includes_per_100g_facts_and_thresholds(self) -> None:
+        from app.services.recipe_generation_service import _prompt
+
+        selected, _ = resolve_ingredients(["cam"])
+        prompt_text = _prompt(PROFILE, selected, 1, "Ít đường", True, [], None)
+        self.assertIn("per_100g", prompt_text)
+        self.assertIn("Ngưỡng dinh dưỡng mục tiêu mỗi khẩu phần", prompt_text)

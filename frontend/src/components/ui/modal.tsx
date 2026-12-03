@@ -41,7 +41,7 @@ export function Modal({ open, onClose, labelledBy, label, placement = "center", 
     document.addEventListener("keydown", onKey);
     const overflow = document.body.style.overflow;
     document.body.style.overflow = "hidden";
-    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = overflow; previous?.focus?.(); };
+    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = overflow; previous?.focus?.({ preventScroll: true }); };
   }, [open]);
 
   if (!open) return null;

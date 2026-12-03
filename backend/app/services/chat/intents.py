@@ -12,7 +12,7 @@ from typing import Any
 
 from app.services.report_data_service import slugify
 
-INTENTS = ("create_recipe", "nutrition_question", "compare", "suitability", "seasonal", "medical_boundary", "greeting", "general")
+INTENTS = ("create_recipe", "discover", "nutrition_question", "compare", "suitability", "seasonal", "medical_boundary", "greeting", "general")
 
 
 @dataclass
@@ -35,6 +35,11 @@ def _has_accented(message: str, *phrases: str) -> bool:
 
 _RECIPE = re.compile(r"-(tao|lam|pha|xay|goi-y|de-xuat|len|cho-toi|viet)-.*-(sinh-to|cong-thuc|do-uong|nuoc-ep|smoothie|"
                      r"report|bao-cao|bua-sang|bua-phu|thuc-don)-")
+_RECIPE_DIRECT = ("tạo report", "báo cáo pdf", "tạo sinh tố", "làm sinh tố", "tạo công thức", "làm công thức", "gợi ý công thức", "đề xuất công thức")
+_INFO_QUESTION = ("có tốt không", "có nên", "nên uống", "lúc nào", "khi nào", "bao nhiêu", "có béo", "có tăng cân", "có sao không",
+                  "được không", "giúp gì", "loại nào", "quả nào", "trái nào", "cái nào", "vì sao", "tại sao")
+_DISCOVER = ("ít đường", "đường thấp", "ít ngọt", "nhiều chất xơ", "giàu chất xơ", "nhiều đạm", "nhiều protein", "giàu protein",
+             "ít calo", "ít năng lượng", "ít béo", "ít chất béo", "thanh mát", "giải nhiệt")
 _MEDICAL = ("thuốc", "chẩn đoán", "điều trị", "chữa bệnh", "chữa khỏi", "liều", "mang thai", "có thai", "cho con bú",
             "trẻ em", "trẻ sơ sinh", "insulin", "lọc máu", "suy thận", "ung thư", "phẫu thuật")
 _SUITABILITY = ("có nên", "nên ăn", "nên uống", "được không", "có được", "phù hợp", "có sao không", "ăn được", "uống được",
@@ -60,23 +65,30 @@ def classify(message: str, ingredients: list[dict[str, Any]], unmatched: list[st
     from_history = False
     if not ingredients and previous and _has(text, *_FOLLOW_UP):
         ingredients, from_history = previous, True  # "còn ổi thì sao?" keeps talking about the same items
+    is_recipe_request = (
+        bool(_RECIPE.search(text))
+        or _has(text, *_RECIPE_DIRECT)
+        or (_has(text, "công thức", "sinh tố", "smoothie") and not _has(text, *_INFO_QUESTION) and not _has(text, *_DISCOVER))
+    )
     if _has_accented(message, *_MEDICAL):
         kind = "medical_boundary"
     elif _last_intent(history) == "create_recipe" and _has_accented(message, *_CONTINUE_RECIPE):
         kind = "create_recipe"
-    elif _RECIPE.search(text) or _has(text, "công thức", "sinh tố", "smoothie", "tạo report", "báo cáo pdf"):
+    elif is_recipe_request:
         kind = "create_recipe"
     elif _has(text, *_SUITABILITY):
         kind = "suitability"
+    elif not ingredients and _has(text, *_DISCOVER):
+        kind = "discover"
     elif len(ingredients) >= 2 and (_has(text, *_COMPARE) or (_has_accented(message, "hay", "hay là") and not _has_accented(message, "hãy"))):
         kind = "compare"
     elif _has_accented(message, *_SEASONAL, *_ALL_CATALOG) or _has(text, "theo-mua", "vao-mua", "dang-mua", "mua-nay", "mua-hien-tai") or (_has(text, "mua") and (_has(text, "trai-cay", "hoa-qua", "nguyen-lieu", "tat-ca", "danh-sach", "co-gi", "an-gi") or "theo" in text)) or (_has(text, "tat-ca", "toan-bo") and (_has(text, "trai-cay", "hoa-qua", "nguyen-lieu") or not ingredients)):
         kind = "seasonal"
-    elif ingredients or _has(text, *_NUTRITION):
+    elif ingredients or (_has(text, *_NUTRITION) and not _has(text, *_INFO_QUESTION)):
         kind = "nutrition_question"
     elif _has(text, *_GREETING):
         kind = "greeting"
-    elif len(text.strip("-").split("-")) <= 3:
+    elif len(text.strip("-").split("-")) <= 3 and not _has(text, *_INFO_QUESTION):
         kind = "nutrition_question"  # a bare name ("kiwi") is a lookup; the composer says when it is unknown
     else:
         kind = "general"

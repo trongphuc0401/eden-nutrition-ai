@@ -58,6 +58,7 @@ export default function Home() {
   const [consentVersion, setConsentVersion] = useState<string | null>(null);
   const [reportModelList, setReportModelList] = useState<ChatModelList | null>(null);
   const [reportModel, setReportModelState] = useState<string | null>(null);
+  const [draftPrompt, setDraftPrompt] = useState<{ text: string; key: number } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const profileHydrated = useRef(false);
   const toastTimer = useRef<number | undefined>(undefined);
@@ -289,7 +290,7 @@ export default function Home() {
         {chat.messages.length === 0 && !currentReport && status === "idle"
           ? <EmptyWorkspace selectIngredients={() => setShowPicker(true)} start={() => void begin()} outsideScope={!inScope(profile)} hasSelected={selected.length > 0} reportModel={reportModelChoice} />
           : <>
-            {chat.messages.length > 0 && <ChatThread messages={chat.messages} onAction={handleChatAction} onRetry={(prompt) => void chat.send(prompt)} onCopy={copyText} busy={busy} />}
+            {chat.messages.length > 0 && <ChatThread messages={chat.messages} onAction={handleChatAction} onRetry={(prompt, id) => void chat.retry(prompt, id)} onEditPrompt={(prompt) => setDraftPrompt({ text: prompt, key: Date.now() })} onCopy={copyText} busy={busy} />}
             {status === "generating" && <div ref={reportSectionRef}><Processing current={generation.activeStep} hometown={profile.hometown} onStop={stopGeneration} /></div>}
             {status === "awaiting_confirmation" && generation.pendingConfirmation && <div ref={reportSectionRef}><ConfirmationPanel pending={generation.pendingConfirmation} catalog={catalog} confirm={(ids) => void confirmSuggestions(ids)} cancel={() => void cancelConfirmation()} /></div>}
             {(status === "error" || status === "stopped" || status === "blocked") && (
@@ -326,7 +327,7 @@ export default function Home() {
       </div>
       {status !== "generating" && status !== "awaiting_confirmation" && (
         <div className="sticky bottom-0 z-20 mt-auto bg-gradient-to-t from-card via-card/95 to-transparent pt-3">
-          <PromptBox onSubmit={(text) => void chat.send(text)} busy={chat.streaming} onStop={chat.stop} showSuggestions={chat.messages.length === 0 && !currentReport}
+          <PromptBox key={draftPrompt?.key ?? 0} initialValue={draftPrompt?.text ?? ""} onSubmit={(text) => void chat.send(text)} busy={chat.streaming} onStop={chat.stop} showSuggestions={chat.messages.length === 0 && !currentReport}
             model={{ list: chat.modelList, value: chat.model, onChange: chat.setModel }} />
         </div>
       )}
@@ -340,7 +341,7 @@ export default function Home() {
         : workspace;
 
   return (
-    <main className="h-dvh w-full overflow-clip bg-cream xl:p-4">
+    <main className="fixed inset-0 overflow-hidden bg-cream xl:p-4">
       <div className="flex h-full min-h-0 gap-4">
         <Sidebar {...sidebarProps} />
         <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card xl:rounded-panel xl:border xl:border-line xl:shadow-card">

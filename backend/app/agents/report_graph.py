@@ -276,7 +276,7 @@ def adjust_recipe_amounts(state: NutritionReportState) -> dict[str, Any]:
             candidate_calculation = _calculate(state, candidate)
             if best is None or score(candidate_calculation) < score(best[1]):
                 best = (candidate, candidate_calculation)
-        if best is None or len(_review_thresholds(best[1])) >= len(_review_thresholds(calculation)):
+        if best is None or score(best[1]) >= score(calculation):
             break
         recipe, calculation, rounds = best[0], best[1], rounds + 1
         if not _review_thresholds(calculation):
