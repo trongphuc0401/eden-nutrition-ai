@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+import zlib
 from typing import Any
 
 # Chính vụ / có quanh năm / trái vụ. Ingredients without a season calendar are left out of the score.
@@ -383,3 +384,61 @@ def substitution_for(ingredient: dict[str, Any], allergies: list[str]) -> str | 
     plant_milk = name.startswith("sữa") and "bò" not in name
     milk_allergy = any(term in allergy.lower() for allergy in allergies for term in MILK_ALLERGY_TERMS)
     return "sữa bò" if plant_milk and milk_allergy else None
+
+
+_FALLBACK_COLOR_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("purple", ("thanh long", "nho", "mận", "cải bắp đỏ", "việt quất")),
+    ("red", ("dưa hấu", "dâu tây", "lựu", "cà chua", "gioi", "táo đỏ")),
+    ("green", ("bơ", "rau", "cải", "cần tây", "dưa chuột", "dưa leo", "kiwi", "ổi", "táo xanh", "mướp")),
+    ("yellow", ("xoài", "dứa", "chuối", "bưởi", "mít", "dưa lưới", "dưa lê", "chanh", "sầu riêng", "ngô")),
+    ("orange", ("cam", "quýt", "cà rốt", "đu đủ", "hồng đỏ", "đào", "quất")),
+    ("cream", ("sữa", "yến mạch", "hạt chia", "mãng cầu", "vú sữa", "đậu")),
+)
+
+
+def infer_color_group(ingredient: dict[str, Any]) -> str:
+    explicit = str(ingredient.get("color_group") or "").strip().lower()
+    if explicit and explicit != "neutral":
+        return explicit
+    lower = str(ingredient.get("name") or "").lower()
+    for group, keywords in _FALLBACK_COLOR_KEYWORDS:
+        if any(word in lower for word in keywords):
+            return group
+    return "cream" if ingredient.get("category") in {"liquid", "seed", "protein", "other"} else "orange"
+
+
+def select_report_cover(
+    ingredients: list[dict[str, Any]],
+    covers_by_color: dict[str, dict[str, Any]] | None = None,
+    seed_key: str = "",
+) -> dict[str, str | None]:
+    """Choose the dominant smoothie color group and cover URL from the DB cover presets."""
+    weights: dict[str, float] = {}
+    names: list[str] = []
+    for item in ingredients:
+        if is_plain_water(item):
+            continue
+        names.append(str(item.get("name") or ""))
+        group = infer_color_group(item)
+        role = str(item.get("visual_role") or "")
+        multiplier = 2.0 if role == "primary_color" else (0.5 if role == "neutral_base" else 1.0)
+        amount = float(item.get("amount") or 100.0)
+        weights[group] = weights.get(group, 0.0) + amount * multiplier
+    chosen_group = max(weights.items(), key=lambda pair: pair[1])[0] if weights else "orange"
+    preset = (covers_by_color or {}).get(chosen_group) or {}
+    candidates = [
+        url
+        for url in (preset.get("image_url"), *(preset.get("variant_urls") or []))
+        if isinstance(url, str) and url.strip()
+    ]
+    chosen_url: str | None = None
+    if candidates:
+        index = zlib.crc32(seed_key.encode("utf-8")) % len(candidates) if seed_key else 0
+        chosen_url = candidates[index]
+    label_names = ", ".join(part for part in names[:3] if part)
+    alt = f"Ly sinh tố {label_names}".strip() if label_names else "Minh họa ly sinh tố dinh dưỡng"
+    return {
+        "cover_color_group": chosen_group,
+        "cover_image_url": chosen_url,
+        "cover_image_alt": alt,
+    }

@@ -19,6 +19,9 @@ type ReportDocument = DocumentDetail & {
   decision: "pass" | "review" | "reject";
   quality_label?: string;
   ai_metadata?: { ai_provider?: string; ai_model?: string };
+  cover_image_url?: string | null;
+  cover_color_group?: string | null;
+  cover_image_alt?: string | null;
 };
 type Status = Created & {
   current_node?: string;
@@ -94,6 +97,8 @@ function toReport(status: Status): Report {
         ? `Thay ${item.substitution_for} · ${item.source_label ?? "số liệu trên 100 g"}`
         : item.source_label ?? "Số liệu truy xuất từ nguồn trên 100 g",
       used: true,
+      imageUrl: item.image_url ?? null,
+      colorGroup: item.color_group ?? null,
     })),
     nutrition: {
       calories: document.totals.calories,
@@ -116,6 +121,9 @@ function toReport(status: Status): Report {
     qualityLabel: document.quality_label,
     aiProvider: document.ai_metadata?.ai_provider,
     aiModel: document.ai_metadata?.ai_model,
+    coverImageUrl: document.cover_image_url ?? null,
+    coverColorGroup: document.cover_color_group ?? null,
+    coverImageAlt: document.cover_image_alt ?? null,
     detail: buildReportDetail(document),
   };
 }

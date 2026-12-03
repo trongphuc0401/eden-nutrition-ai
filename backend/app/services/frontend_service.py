@@ -36,10 +36,13 @@ def build_ingredient_catalog(month: int | None = None, hometown: str | None = No
         for item in snapshot.ingredients:
             if not item["usable"]:
                 continue
+            image_url = item.get("image_url") if item.get("image_status") != "rejected" else None
             catalog.append({
                 "id": item["ingredient_id"], "name": item["name"], "kind": "fruit" if item["category"] == "fruit" else "support",
                 "seasonal": _seasonal(months_for(item, scope), active_month), "region": item["region"] or "Chưa có dữ liệu vùng",
                 "season_months": months_for(item, scope), "source": item["source_label"],
+                "image_url": image_url, "image_license": item.get("image_license"),
+                "image_status": item.get("image_status"), "color_group": item.get("color_group"),
             })
         return sorted(catalog, key=lambda item: (item["seasonal"] != "in", item["kind"] != "fruit", item["name"]))
     for item in load_local_seed():

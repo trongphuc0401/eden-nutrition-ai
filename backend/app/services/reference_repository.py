@@ -60,6 +60,7 @@ class ReferenceSnapshot:
     condition_types: dict[str, str] = field(default_factory=dict)
     safety_rules: list[dict[str, Any]] = field(default_factory=list)
     profile_rules: list[dict[str, Any]] = field(default_factory=list)
+    cover_images: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 _cache: tuple[float, ReferenceSnapshot | None] | None = None
@@ -118,10 +119,15 @@ def _load_from_database() -> ReferenceSnapshot:
         rows = conn.execute(text("""
             SELECT i.id, i.ingredient_code, i.name_vi, i.name_en, i.category, i.processing_state, i.allowed_for_smoothie,
                    i.data_status, i.growing_regions, i.primary_source_code,
+                   i.image_url, i.image_license, i.image_status, i.color_group, i.visual_role, i.visual_shape, i.cover_image_file,
                    s.title AS source_title, s.url_or_file AS source_url, s.reliability_level
               FROM ingredients i
               LEFT JOIN data_sources s ON s.source_code = i.primary_source_code
              ORDER BY i.ingredient_code""")).mappings().all()
+        covers = conn.execute(text("""
+            SELECT color_group, cover_image_file, style_guide, image_url, image_license, variant_urls
+              FROM smoothie_cover_images
+             WHERE is_active""")).mappings().all()
         nutrients = conn.execute(text("""
             SELECT ingredient_id, nutrient_code, value_per_100g, needs_review
               FROM ingredient_nutrients
@@ -232,6 +238,13 @@ def _load_from_database() -> ReferenceSnapshot:
             "region": ", ".join(regions[:3]) if regions else None,
             "allowed_for_smoothie": bool(row["allowed_for_smoothie"]),
             "usable": bool(row["allowed_for_smoothie"]) and known >= 4,
+            "image_url": row.get("image_url"),
+            "image_license": row.get("image_license"),
+            "image_status": row.get("image_status") or "missing",
+            "color_group": row.get("color_group"),
+            "visual_role": row.get("visual_role"),
+            "visual_shape": row.get("visual_shape"),
+            "cover_image_file": row.get("cover_image_file"),
         })
 
     report_thresholds = []
@@ -270,4 +283,15 @@ def _load_from_database() -> ReferenceSnapshot:
             {**row, **{key: float(row[key]) if row[key] is not None else None for key in ("min_value", "max_value")}}
             for row in map(dict, profile_rules)
         ],
+        cover_images={
+            row["color_group"]: {
+                "color_group": row["color_group"],
+                "cover_image_file": row["cover_image_file"],
+                "style_guide": row["style_guide"],
+                "image_url": row.get("image_url"),
+                "image_license": row.get("image_license"),
+                "variant_urls": list(row.get("variant_urls") or []),
+            }
+            for row in covers
+        },
     )

@@ -3,10 +3,11 @@
 import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClass } from "@/components/ui/button";
-import { ContentImage } from "@/components/ui/content-image";
 import { Icon } from "@/components/ui/icon";
 import type { Report } from "@/lib/types";
+import { IngredientAvatar } from "./ingredient-avatar";
 import { NutrientRangeBars } from "./report/nutrient-range-bars";
+import { ReportCover } from "./report/report-cover";
 import { VerdictCard, verdictTone } from "./report/verdict-card";
 import { PrepSteps, ProfileChips, ScoreTiles, TrustFooter } from "./report/report-summary";
 import { IngredientSeasonTable, SeasonCalendar } from "./report/season-calendar";
@@ -34,7 +35,7 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
 
   return (
     <article className="overflow-hidden rounded-card border border-line bg-card shadow-card" aria-labelledby={`report-${report.id}`}>
-      <div className="relative"><ContentImage name="reportCover" sizes="(min-width: 1280px) 800px, 100vw" className="aspect-[12/5] max-h-56" /></div>
+      <ReportCover report={report} />
       <div className="p-4 sm:p-6">
         <header className="flex flex-col gap-4 border-b border-line pb-5 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
@@ -73,7 +74,13 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
                 <Card title="Thành phần">
                   <ul>{report.ingredients.map((item) => (
                     <li key={item.name} className={`flex items-start justify-between gap-3 border-b border-line py-3 last:border-0 ${item.used ? "" : "opacity-60"}`}>
-                      <span><strong className="block text-sm text-strong">{item.name}{!item.used && " · không dùng"}</strong><span className="text-sm text-muted">{item.purpose}</span></span>
+                      <span className="flex min-w-0 items-center gap-3">
+                        <IngredientAvatar ingredient={{ id: item.name, name: item.name, kind: "fruit", image_url: item.imageUrl, color_group: item.colorGroup }} />
+                        <span className="min-w-0">
+                          <strong className="block text-sm text-strong">{item.name}{!item.used && " · không dùng"}</strong>
+                          <span className="text-sm text-muted">{item.purpose}</span>
+                        </span>
+                      </span>
                       <strong className="shrink-0 text-sm">{item.amount}</strong>
                     </li>
                   ))}</ul>

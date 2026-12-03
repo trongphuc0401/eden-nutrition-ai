@@ -157,3 +157,19 @@ def test_report_graph_rejects_allergen_from_database(db_snapshot) -> None:
     result = graph_run(["oi", "sua-dau-nanh"], allergies=["đậu nành"])
     assert result["decision"] == "reject"
     assert any("Sữa đậu nành" in error for error in result["errors"])
+
+
+def test_select_report_cover_prefers_primary_color_and_varies_variants() -> None:
+    from app.services.report_enrichment import select_report_cover
+
+    covers = {
+        "red": {"image_url": "https://cdn.example.com/red-1.jpg", "variant_urls": ["https://cdn.example.com/red-2.jpg"]},
+        "cream": {"image_url": "https://cdn.example.com/cream-1.jpg", "variant_urls": []},
+    }
+    ingredients = [
+        {"name": "Sữa đậu nành", "amount": 200, "color_group": "cream", "visual_role": "neutral_base"},
+        {"name": "Dưa hấu", "amount": 150, "color_group": "red", "visual_role": "primary_color"},
+    ]
+    picked = {select_report_cover(ingredients, covers, seed_key=f"rpt-{i}")["cover_image_url"] for i in range(10)}
+    assert picked == {"https://cdn.example.com/red-1.jpg", "https://cdn.example.com/red-2.jpg"}
+    assert select_report_cover(ingredients, covers, seed_key="rpt-0")["cover_color_group"] == "red"
