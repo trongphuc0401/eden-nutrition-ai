@@ -82,6 +82,8 @@ class ReportIngredient(BaseModel):
     source_per_100g: dict[str, float | None] = Field(default_factory=dict)
     season: IngredientSeason | None = None
     substitution_for: str | None = Field(default=None, max_length=60)
+    image_url: str | None = None
+    color_group: str | None = None
 
 
 class ProfileSnapshot(BaseModel):
@@ -205,6 +207,9 @@ class NutritionReportDocument(BaseModel):
     data_checks: list[str] = Field(default_factory=list, max_length=5)
     quality_label: str = "Bản thử nghiệm nội bộ – chưa được chuyên gia dinh dưỡng thẩm định."
     ai_metadata: dict[str, Any] = Field(default_factory=dict)
+    cover_image_url: str | None = None
+    cover_color_group: str | None = None
+    cover_image_alt: str | None = None
     disclaimer: str = "Thông tin chỉ nhằm mục đích tham khảo, không thay thế chẩn đoán hoặc tư vấn y khoa."
 
 

@@ -12,6 +12,7 @@ export type DocumentRange = { nutrient: string; unit: string; minimum?: number |
 export type DocumentIngredient = {
   ingredient_id?: string; name: string; amount: number; unit: string; source_label?: string | null;
   season?: { status: SeasonStatus; months: number[] } | null; substitution_for?: string | null;
+  image_url?: string | null; color_group?: string | null;
 };
 
 /** The new (optional) fields of NutritionReportDocument. Older reports omit them. */
@@ -59,7 +60,7 @@ export type ReportDetail = {
   allergen: { checked: string[]; conflicts: string[]; checkedIngredients: number } | null;
   steps: { title: string; detail: string; minutes: number | null; kind: StepKind }[];
   nutrients: NutrientRow[];
-  ingredients: { name: string; amount: number; unit: string; kcal: number | null; season: { status: SeasonStatus; months: number[] }; substitutionFor: string | null }[];
+  ingredients: { name: string; amount: number; unit: string; kcal: number | null; season: { status: SeasonStatus; months: number[] }; substitutionFor: string | null; imageUrl?: string | null; colorGroup?: string | null }[];
   assumptions: string[];
   missingData: string[];
   dataChecks: string[];
@@ -152,6 +153,8 @@ export function buildReportDetail(document: DocumentDetail): ReportDetail | null
       kcal: round(kcalByName.get(item.name), 0),
       season: item.season ?? { status: "unknown", months: [] },
       substitutionFor: item.substitution_for ?? null,
+      imageUrl: item.image_url ?? null,
+      colorGroup: item.color_group ?? null,
     })),
     assumptions: document.assumptions ?? [],
     missingData: document.missing_data ?? [],

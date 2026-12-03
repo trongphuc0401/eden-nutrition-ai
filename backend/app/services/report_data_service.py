@@ -104,6 +104,13 @@ def _normalise_record(record: dict[str, Any], default_region: str) -> dict[str, 
         "source_verified": source_verified,
         "confidence": confidence,
         "allergen_groups": allergen_groups,
+        "image_url": record.get("image_url"),
+        "image_license": record.get("image_license"),
+        "image_status": record.get("image_status") or ("auto" if record.get("image_url") else "missing"),
+        "color_group": record.get("color_group") or ("cream" if record.get("category") in {"liquid", "seed", "other"} else None),
+        "visual_role": record.get("visual_role") or ("neutral_base" if record.get("category") in {"liquid", "seed", "other"} else None),
+        "visual_shape": record.get("visual_shape"),
+        "cover_image_file": record.get("cover_image_file"),
     }
 
 
@@ -146,6 +153,11 @@ def reference_metadata() -> dict[str, Any]:
     if snapshot is None:
         return {"data_source": "json", "dataset_version": None}
     return {"data_source": snapshot.source, "dataset_version": snapshot.dataset_version}
+
+
+def load_cover_images() -> dict[str, dict[str, Any]]:
+    snapshot = get_snapshot()
+    return dict(snapshot.cover_images) if snapshot is not None else {}
 
 
 def load_ingredient_index() -> dict[str, dict[str, Any]]:
