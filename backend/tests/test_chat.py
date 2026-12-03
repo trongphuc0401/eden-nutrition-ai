@@ -314,3 +314,15 @@ def test_openai_luna_and_sol_stream_uses_openai_payload_and_falls_back_without_k
         assert payload["model"] == model_id
         assert payload["reasoning_effort"] == "none"
         assert "thinking" not in payload
+
+
+def test_discover_and_general_questions_do_not_misroute_to_greeting_or_recipe(client) -> None:
+    low_sugar = turn(client, "Trái cây nào ít đường?")
+    assert low_sugar["done"]["intent"] == "discover"
+    assert len(low_sugar["cards"]) == 1 and len(low_sugar["cards"][0]["rows"]) >= 2
+    assert any(a["type"] == "create_report" for a in low_sugar["actions"])
+
+    general_q = turn(client, "Uống sinh tố buổi tối có tốt không?")
+    assert general_q["done"]["intent"] in {"general", "suitability"}
+    assert "Chào bạn! Mình là trợ lý" not in general_q["text"]
+    assert "kcal/ngày" in general_q["text"]

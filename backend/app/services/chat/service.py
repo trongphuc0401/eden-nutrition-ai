@@ -17,19 +17,20 @@ from app.config import settings
 from app.services.chat.composer import compose, stream_answer
 from app.services.chat.intents import classify
 from app.services.chat.store import chat_store
-from app.services.chat.tools import catalog_ids, data_context, find_ingredients
+from app.services.chat.tools import catalog_ids, data_context, discover_ingredients, find_ingredients
 
 logger = logging.getLogger(__name__)
 
 STATUS_TEXT = {
     "create_recipe": "Đang chuẩn bị yêu cầu tạo công thức…",
+    "discover": "Đang lọc nguyên liệu phù hợp tiêu chí của bạn…",
     "nutrition_question": "Đang tra dữ liệu dinh dưỡng{names}…",
     "compare": "Đang so sánh{names} theo dữ liệu trên 100 g…",
     "suitability": "Đang đối chiếu{names} với hồ sơ sức khỏe của bạn…",
     "seasonal": "Đang tổng hợp các nguyên liệu đang vào mùa{names}…",
     "medical_boundary": "Đang kiểm tra phạm vi tư vấn an toàn…",
     "greeting": "Đang chuẩn bị gợi ý…",
-    "general": "Đang tìm cách hỗ trợ phù hợp…",
+    "general": "Đang tổng hợp gợi ý theo hồ sơ của bạn…",
 }
 
 
@@ -91,5 +92,7 @@ def _plan_answer(message: str, profile: dict[str, Any], history: list[dict[str, 
             intent.ingredients = seasonal_ingredients(datetime.now().month, profile.get("hometown"))
         else:
             intent.ingredients = catalog_ingredients()
+    elif intent.kind == "discover" and not intent.ingredients:
+        _, intent.ingredients = discover_ingredients(message, profile, limit=5)
     answer = compose(intent, message, profile, catalog_ids(datetime.now().month, profile.get("hometown")), selected_ids)
     return intent, answer

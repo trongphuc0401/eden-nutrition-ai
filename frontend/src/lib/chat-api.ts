@@ -82,19 +82,28 @@ export async function streamChat(input: SendInput, onEvent: (event: ChatEvent) =
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  const emitBlock = (block: string) => {
+    const name = block.match(/^event:\s*(.+)$/m)?.[1]?.trim();
+    const data = block.match(/^data:\s*(.+)$/m)?.[1];
+    if (!name || !data) return;
+    try {
+      onEvent({ event: name, data: JSON.parse(data) } as ChatEvent);
+    } catch { /* ignore malformed or partial non-JSON SSE keepalive frame */ }
+  };
   while (true) {
     const { value, done } = await reader.read();
-    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done });
+    buffer += decoder.decode(value ?? new Uint8Array(), { stream: !done }).replace(/\r\n/g, "\n");
     let boundary = buffer.indexOf("\n\n");
     while (boundary >= 0) {
       const block = buffer.slice(0, boundary);
       buffer = buffer.slice(boundary + 2);
-      const name = block.match(/^event: (.+)$/m)?.[1];
-      const data = block.match(/^data: (.+)$/m)?.[1];
-      if (name && data) onEvent({ event: name, data: JSON.parse(data) } as ChatEvent);
+      emitBlock(block);
       boundary = buffer.indexOf("\n\n");
     }
-    if (done) return;
+    if (done) {
+      if (buffer.trim()) emitBlock(buffer.trim());
+      return;
+    }
   }
 }
 

@@ -14,10 +14,10 @@ from typing import Any
 from app.config import settings
 from app.services.chat.intents import Intent
 from app.services.chat.models import get_model_spec
-from app.services.chat.tools import NUTRIENT_LABELS, ingredient_facts, profile_check, suggestions_for
+from app.services.chat.tools import NUTRIENT_LABELS, discover_ingredients, ingredient_facts, profile_check, suggestions_for
 from app.services import llm_http
 from app.services.llm_provider_utils import build_chat_completion_payload, provider_connection
-from app.services.personalization_service import describe
+from app.services.personalization_service import describe, energy_plan
 
 DISCLAIMER = "Thông tin mang tính tham khảo, không thay thế tư vấn của bác sĩ hoặc chuyên gia dinh dưỡng."
 SUGAR_SENSITIVE = {"prediabetes", "diabetes", "nafld", "hypertension"}
@@ -95,15 +95,22 @@ def compose(intent: Intent, message: str, profile: dict[str, Any], catalog: set[
                      "energy_plan": check.get("energy_plan")}
     unknown = [term for term in intent.unmatched]
 
-    if intent.kind == "greeting" or (intent.kind == "general" and not items):
+    if intent.kind == "greeting":
         lines = ["Chào bạn! Mình là trợ lý dinh dưỡng của Fresh Citrus. Mình có thể:",
                  "- Tra dinh dưỡng trên 100 g của trái cây, rau và nguyên liệu sinh tố",
+                 "- Lọc nguyên liệu theo tiêu chí (ít đường, giàu chất xơ, ít calo…)",
                  "- So sánh các nguyên liệu (năng lượng, chất xơ, đường…)",
                  "- Kiểm tra một nguyên liệu có phù hợp với hồ sơ của bạn (dị ứng, ghi chú sức khỏe)",
-                 "- Tạo công thức sinh tố và báo cáo PDF từ nguyên liệu bạn chọn",
+                 "- Tự đề xuất hoặc tạo công thức sinh tố và báo cáo PDF theo hồ sơ của bạn",
                  "", "Bạn có thể thử: “" + "”, “".join(EXAMPLES[:3]) + "”."]
         return Answer("\n".join(lines), actions=[{"type": "prompt", "label": text, "prompt": text} for text in EXAMPLES],
                       facts=facts_payload)
+
+    if intent.kind == "discover":
+        return _discover_answer(message, profile, catalog, all_facts, check, ids, facts_payload)
+
+    if intent.kind == "general" and not items:
+        return _general_answer(message, profile, catalog, facts_payload)
 
     if intent.kind == "medical_boundary":
         lines = ["Câu hỏi này liên quan đến thuốc, điều trị hoặc một tình trạng cần bác sĩ theo dõi, nên mình không thể tư vấn.",
@@ -121,6 +128,8 @@ def compose(intent: Intent, message: str, profile: dict[str, Any], catalog: set[
         return _seasonal_answer(intent, message, profile, catalog, all_facts, check, ids, facts_payload)
 
     if not all_facts:
+        if intent.kind == "suitability":
+            return _general_answer(message, profile, catalog, facts_payload)
         hints = [s for term in unknown for s in suggestions_for(term)] or suggestions_for(message)
         text = f"Mình chưa có dữ liệu dinh dưỡng cho “{message.strip()[:60]}” trong cơ sở dữ liệu hiện có."
         if hints:
@@ -159,6 +168,73 @@ def compose(intent: Intent, message: str, profile: dict[str, Any], catalog: set[
     actions = _report_action(allowed, f"Sinh tố từ {', '.join(f['name'] for f in all_facts if f['ingredient_id'] in allowed)}",
                              catalog, "Tạo công thức từ nguyên liệu này")
     return Answer("\n".join(lines).strip(), cards=[_nutrition_card(all_facts)], actions=actions, ingredient_ids=ids, facts=facts_payload)
+
+
+def _discover_answer(message: str, profile: dict[str, Any], catalog: set[str],
+                     all_facts: list[dict[str, Any]], check: dict[str, Any], ids: list[str],
+                     facts_payload: dict[str, Any]) -> Answer:
+    criterion, _ = discover_ingredients(message, profile, limit=5)
+    facts_payload["criterion"] = criterion
+    if not all_facts:
+        return Answer(
+            f"Mình chưa tìm thấy nguyên liệu phù hợp tiêu chí **{criterion}** sau khi lọc dị ứng/không thích trong hồ sơ.",
+            actions=[{"type": "open_picker", "label": "Mở danh mục nguyên liệu"}],
+            facts=facts_payload,
+        )
+    lines = [f"Các nguyên liệu **{criterion}** phù hợp với hồ sơ của bạn (đã loại trừ dị ứng và món bạn không thích):"]
+    for f in all_facts:
+        lines.append(f"- **{f['name']}** (100 g): {_nutrient_line(f)}")
+    lines += ["", "Bạn muốn tạo công thức sinh tố từ nhóm nguyên liệu này không?"]
+    usable = [i for i in ids if i in catalog][:3]
+    actions: list[dict[str, Any]] = [{"type": "open_picker", "label": "Chọn nguyên liệu khác"}]
+    if usable:
+        actions.insert(0, {
+            "type": "create_report",
+            "label": f"Tạo sinh tố {criterion}",
+            "ingredient_ids": usable,
+            "prompt": f"Tạo sinh tố {criterion} từ {', '.join(f['name'] for f in all_facts[:3])}",
+        })
+    return Answer("\n".join(lines), cards=[_nutrition_card(all_facts)], actions=actions, ingredient_ids=ids, facts=facts_payload)
+
+
+def _general_answer(message: str, profile: dict[str, Any], catalog: set[str], facts_payload: dict[str, Any]) -> Answer:
+    from app.services.recipe_generation_service import recommend_ingredients
+
+    plan = energy_plan(profile)
+    recs = [item for item in recommend_ingredients(profile, limit=3) if item["ingredient_id"] in catalog]
+    rec_facts = [ingredient_facts(item, profile) for item in recs]
+    facts_payload["energy_plan"] = plan
+    facts_payload["recommended_ingredients"] = rec_facts
+    facts_payload["user_preferences"] = profile.get("preferred_food_types") or profile.get("preferences") or []
+    facts_payload["user_allergies"] = profile.get("allergies") or []
+
+    lines = ["Mình đã xem hồ sơ của bạn để gợi ý định hướng bữa phụ sinh tố phù hợp:"]
+    plan_line = describe(plan)
+    if plan_line:
+        lines.append(f"- {plan_line}")
+    if facts_payload["user_allergies"]:
+        lines.append(f"- Hệ thống luôn loại trừ nhóm dị ứng bạn đã khai báo: {', '.join(facts_payload['user_allergies'])}.")
+    if facts_payload["user_preferences"]:
+        lines.append(f"- Ưu tiên khẩu vị/nguyên liệu bạn thích: {', '.join(facts_payload['user_preferences'])}.")
+    if recs:
+        lines.append(f"- Gợi ý nguyên liệu đang hợp hồ sơ: **{', '.join(item['name'] for item in recs)}**.")
+    lines += [
+        "",
+        "Với sinh tố bữa phụ, bạn nên dùng lượng vừa phải (10–15% nhu cầu năng lượng/ngày), ưu tiên trái cây giàu chất xơ kết hợp nguồn đạm/hạt ít đường bổ sung và hạn chế uống quá sát giờ ngủ.",
+        "",
+        DISCLAIMER,
+    ]
+    actions: list[dict[str, Any]] = []
+    if recs:
+        actions.append({
+            "type": "create_report",
+            "label": "Tạo công thức & PDF gợi ý",
+            "ingredient_ids": [item["ingredient_id"] for item in recs],
+            "prompt": message[:500] or "Tạo sinh tố phù hợp hồ sơ của tôi",
+        })
+    actions.append({"type": "prompt", "label": "Trái cây nào ít đường?", "prompt": "Trái cây nào ít đường?"})
+    actions.append({"type": "open_picker", "label": "Chọn nguyên liệu"})
+    return Answer("\n".join(lines), actions=actions, ingredient_ids=[item["ingredient_id"] for item in recs], facts=facts_payload)
 
 
 def _seasonal_answer(intent: Intent, message: str, profile: dict[str, Any], catalog: set[str],
@@ -326,9 +402,9 @@ async def stream_answer(answer: Answer, message: str, history: list[dict[str, An
                     yield chunk
                 if produced:
                     return
-            except (llm_http.LLMHTTPError, ValueError, KeyError) as error:
+            except (llm_http.LLMHTTPError, ValueError, KeyError, TimeoutError):
                 if produced:
-                    yield f"\n\n(Không thể hoàn tất câu trả lời: {type(error).__name__}.)"
+                    yield "\n\n(Kết nối AI bị gián đoạn; bạn có thể bấm Thử lại hoặc xem thông tin dữ liệu bên trên.)"
                     return
     for piece in _chunks(answer.text):
         yield piece

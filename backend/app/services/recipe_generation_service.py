@@ -16,7 +16,7 @@ from app.services.llm_http import LLMHTTPError, post_chat_completion
 from app.services.llm_provider_utils import build_chat_completion_payload, provider_connection
 from app.services.personalization_service import describe, energy_plan, months_for, region_scope
 from app.services.report_calculation_service import default_amount, ml_supported
-from app.services.report_data_service import condition_keywords, load_ingredient_index, slugify
+from app.services.report_data_service import condition_keywords, load_ingredient_index, load_thresholds, slugify
 
 
 PROMPT_VERSION = "report-recipe-v1"
@@ -231,6 +231,28 @@ def _mock_proposal(selected: list[dict[str, Any]], servings: int, profile: dict[
     )
 
 
+def _compact_per_100g(item: dict[str, Any]) -> dict[str, float]:
+    per = item.get("per_100g") or {}
+    keys = (("calories", "kcal"), ("protein", "protein_g"), ("fiber", "fiber_g"), ("sugar", "sugar_g"), ("fat", "fat_g"))
+    return {label: round(float(per[key]), 1) for key, label in keys if per.get(key) is not None}
+
+
+def _threshold_summary(plan: dict[str, Any] | None) -> list[dict[str, Any]]:
+    from app.services.personalization_service import personal_thresholds
+
+    rules = personal_thresholds(load_thresholds(), plan)
+    return [
+        {
+            "nutrient": r["nutrient"],
+            "unit": r.get("unit", ""),
+            "basis": r.get("basis", "absolute"),
+            "min": r.get("minimum"),
+            "max": r.get("maximum"),
+        }
+        for r in rules
+    ]
+
+
 def _prompt(
     profile: dict[str, Any],
     selected: list[dict[str, Any]],
@@ -258,12 +280,15 @@ def _prompt(
         {
             "ingredient_id": item["ingredient_id"],
             "name": item["name"],
+            "category": item.get("category", "fruit"),
             "nutrition_data_available": any(value is not None for value in item["per_100g"].values()),
+            "per_100g": _compact_per_100g(item),
             "units": ["g", "ml"] if ml_supported(item) else ["g"],
             **({"in_season": month in months_for(item, scope)} if months_for(item, scope) else {}),
         }
         for item in candidates
     ][:80]
+    thresholds = _threshold_summary(plan)
     schema_example = {
         "version": 1,
         "title": "string",
@@ -287,9 +312,10 @@ def _prompt(
     return "\n".join(
         [
             intro,
-            "Chỉ dùng ingredient_id có trong catalog. Không tự tính hoặc viết calories/macro.",
+            "Chỉ dùng ingredient_id có trong catalog. Không tự viết số calories/macro trong văn bản rationale hoặc reason.",
             "Mỗi nguyên liệu chỉ dùng đơn vị nằm trong 'units' của catalog (chất lỏng không có mật độ phải cân bằng g).",
             "Không dùng nguyên liệu bị chặn. Tổng tối đa 8 nguyên liệu; lượng là toàn bộ công thức.",
+            "Dựa vào số liệu per_100g trong catalog để chọn nguyên liệu và định lượng sao cho tổng 1 khẩu phần đạt các ngưỡng dinh dưỡng mục tiêu (đủ protein & chất xơ, không vượt đường/béo).",
             "Nếu input không đủ hoặc không thể tạo công thức hợp lệ, điền unable_reason.",
             f"Có thể đề nghị bổ sung: {allow_suggestions}. Mọi ID bổ sung phải có trong suggested_ingredient_ids.",
             *(
@@ -299,6 +325,7 @@ def _prompt(
             ),
             f"Số khẩu phần: {servings}",
             *([f"Mục tiêu năng lượng cá nhân: {describe(plan)} Chọn định lượng hướng tới khoảng này."] if plan else []),
+            *([f"Ngưỡng dinh dưỡng mục tiêu mỗi khẩu phần: {json.dumps(thresholds, ensure_ascii=False)}"] if thresholds else []),
             "Ưu tiên nguyên liệu in_season=true (đúng mùa tại vùng của người dùng), khẩu vị và nguyên liệu người dùng ưa thích.",
             f"Hồ sơ tối thiểu hóa dữ liệu: {json.dumps(profile, ensure_ascii=False)}",
             f"Nguyên liệu đã chọn: {json.dumps(selected_ids, ensure_ascii=False)}",

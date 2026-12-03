@@ -18,16 +18,31 @@ const COLUMNS: { key: NutritionKey; label: string; unit: string }[] = [
 type Props = {
   messages: ChatMessage[];
   onAction: (action: ChatAction) => void;
-  onRetry: (prompt: string) => void;
+  onRetry: (prompt: string, assistantId?: string) => void;
+  onEditPrompt?: (prompt: string) => void;
   onCopy: (text: string) => void;
   busy: boolean;
 };
 
+function isNearBottom(el: HTMLElement | null): boolean {
+  if (!el) return true;
+  let box = el.parentElement;
+  while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement;
+  if (!box) return true;
+  return box.scrollHeight - box.scrollTop - box.clientHeight < 160;
+}
+
 /** Conversation with the nutrition agent: user turns, agent steps, answers, nutrition tables and next actions. */
-export function ChatThread({ messages, onAction, onRetry, onCopy, busy }: Props) {
+export function ChatThread({ messages, onAction, onRetry, onEditPrompt, onCopy, busy }: Props) {
   const endRef = useRef<HTMLDivElement>(null);
   const last = messages[messages.length - 1];
-  useEffect(() => { scrollWithin(endRef.current, "end"); }, [messages.length, last?.text.length, last?.state]);
+  useEffect(() => {
+    if (last?.state === "streaming") {
+      if (isNearBottom(endRef.current)) scrollWithin(endRef.current, "end", "auto");
+      return;
+    }
+    scrollWithin(endRef.current, "end", "smooth");
+  }, [messages.length, last?.text.length, last?.state]);
 
   return (
     <section aria-label="Cuộc trò chuyện với trợ lý dinh dưỡng">
@@ -36,7 +51,7 @@ export function ChatThread({ messages, onAction, onRetry, onCopy, busy }: Props)
           <li key={message.id}>
             {message.role === "user"
               ? <UserMessage text={message.text} />
-              : <AssistantMessage message={message} onAction={onAction} onRetry={onRetry} onCopy={onCopy} busy={busy} />}
+              : <AssistantMessage message={message} onAction={onAction} onRetry={onRetry} onEditPrompt={onEditPrompt} onCopy={onCopy} busy={busy} />}
           </li>
         ))}
       </ol>
@@ -53,7 +68,7 @@ function UserMessage({ text }: { text: string }) {
   );
 }
 
-function AssistantMessage({ message, onAction, onRetry, onCopy, busy }: { message: ChatMessage } & Omit<Props, "messages">) {
+function AssistantMessage({ message, onAction, onRetry, onEditPrompt, onCopy, busy }: { message: ChatMessage } & Omit<Props, "messages">) {
   const thinking = message.state === "streaming" && !message.text;
   return (
     <article className="max-w-full rounded-2xl rounded-bl-md border border-line bg-card p-4 shadow-card sm:max-w-[92%]">
@@ -66,14 +81,47 @@ function AssistantMessage({ message, onAction, onRetry, onCopy, busy }: { messag
         <div className="mt-3 rounded-xl border border-coral-line bg-coral-soft p-3 text-sm text-coral-strong" role="alert">
           <p className="font-semibold">Trợ lý chưa trả lời được</p>
           <p className="mt-1">{message.error}</p>
+          {message.prompt && (
+            <div className="mt-2.5 flex flex-wrap gap-2">
+              <button type="button" onClick={() => onRetry(message.prompt!, message.id)} disabled={busy}
+                className="rounded-lg bg-action px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-action-hover disabled:opacity-50">
+                Thử lại
+              </button>
+              {onEditPrompt && (
+                <button type="button" onClick={() => onEditPrompt(message.prompt!)}
+                  className="rounded-lg border border-coral-line bg-card px-3 py-1.5 text-xs font-semibold text-coral-strong hover:bg-white">
+                  Sửa câu hỏi
+                </button>
+              )}
+            </div>
+          )}
         </div>
       )}
-      {message.state === "stopped" && <p className="mt-2 text-sm text-muted">Bạn đã dừng câu trả lời này. Câu hỏi vẫn được giữ, bạn có thể hỏi lại.</p>}
+      {message.state === "stopped" && (
+        <div className="mt-3 rounded-xl border border-yellow-line bg-yellow-soft p-3 text-sm text-yellow-text">
+          <p>Bạn đã dừng câu trả lời này. Câu hỏi vẫn được giữ để bạn hỏi lại hoặc chỉnh sửa.</p>
+          {message.prompt && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" onClick={() => onRetry(message.prompt!, message.id)} disabled={busy}
+                className="rounded-lg bg-card px-3 py-1.5 text-xs font-semibold text-strong border border-line hover:bg-orange-soft disabled:opacity-50">
+                Hỏi lại
+              </button>
+              {onEditPrompt && (
+                <button type="button" onClick={() => onEditPrompt(message.prompt!)}
+                  className="rounded-lg border border-line bg-card px-3 py-1.5 text-xs font-semibold text-strong hover:bg-orange-soft">
+                  Sửa câu hỏi
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
       {message.state === "done" && message.actions.length > 0 && <ActionRow actions={message.actions} onAction={onAction} disabled={busy} />}
       {message.state !== "streaming" && (
         <footer className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3 text-xs text-muted">
           {message.text && <button type="button" className="rounded-lg px-2 py-1 font-semibold hover:bg-orange-soft" onClick={() => onCopy(message.text)}>Sao chép</button>}
-          {message.prompt && <button type="button" className="rounded-lg px-2 py-1 font-semibold hover:bg-orange-soft disabled:opacity-50" onClick={() => onRetry(message.prompt!)} disabled={busy}>Hỏi lại</button>}
+          {message.prompt && <button type="button" className="rounded-lg px-2 py-1 font-semibold hover:bg-orange-soft disabled:opacity-50" onClick={() => onRetry(message.prompt!, message.id)} disabled={busy}>Hỏi lại</button>}
+          {message.prompt && onEditPrompt && <button type="button" className="rounded-lg px-2 py-1 font-semibold hover:bg-orange-soft" onClick={() => onEditPrompt(message.prompt!)}>Sửa câu hỏi</button>}
           {message.steps.length > 0 && (
             <details className="min-w-0">
               <summary className="cursor-pointer rounded-lg px-2 py-1 font-semibold hover:bg-orange-soft">Các bước AI đã làm</summary>
@@ -158,16 +206,34 @@ function NutritionTable({ card }: { card: ChatCard }) {
 }
 
 
-/** Minimal safe formatter for agent text: paragraphs, "- " bullets and **bold** (no HTML injection). */
+/** Minimal safe formatter for agent text: headings, "- "/"* " bullets, numbered lists and **bold** (no HTML injection). */
 function RichText({ text }: { text: string }) {
   const blocks = text.split(/\n{2,}/);
   return (
     <div className="space-y-3 text-[15px] leading-6 text-ink">
       {blocks.map((block, index) => {
         const lines = block.split("\n").filter(Boolean);
-        const bullets = lines.every((line) => line.startsWith("- "));
-        if (bullets) return <ul key={index} className="list-disc space-y-1 pl-5">{lines.map((line, i) => <li key={i}>{inline(line.slice(2))}</li>)}</ul>;
-        return <p key={index}>{lines.map((line, i) => <Fragment key={i}>{i > 0 && <br />}{line.startsWith("- ") ? <>• {inline(line.slice(2))}</> : inline(line)}</Fragment>)}</p>;
+        if (lines.length === 1 && /^#{1,3}\s+/.test(lines[0])) {
+          return <h3 key={index} className="text-base font-semibold text-strong">{inline(lines[0].replace(/^#{1,3}\s+/, ""))}</h3>;
+        }
+        const bullets = lines.every((line) => /^[-*]\s+/.test(line));
+        if (bullets) return <ul key={index} className="list-disc space-y-1 pl-5">{lines.map((line, i) => <li key={i}>{inline(line.replace(/^[-*]\s+/, ""))}</li>)}</ul>;
+        const numbered = lines.every((line) => /^\d+\.\s+/.test(line));
+        if (numbered) return <ol key={index} className="list-decimal space-y-1 pl-5">{lines.map((line, i) => <li key={i}>{inline(line.replace(/^\d+\.\s+/, ""))}</li>)}</ol>;
+        return (
+          <p key={index}>
+            {lines.map((line, i) => (
+              <Fragment key={i}>
+                {i > 0 && <br />}
+                {/^[-*]\s+/.test(line)
+                  ? <>• {inline(line.replace(/^[-*]\s+/, ""))}</>
+                  : /^#{1,3}\s+/.test(line)
+                    ? <strong className="font-semibold text-strong">{inline(line.replace(/^#{1,3}\s+/, ""))}</strong>
+                    : inline(line)}
+              </Fragment>
+            ))}
+          </p>
+        );
       })}
     </div>
   );

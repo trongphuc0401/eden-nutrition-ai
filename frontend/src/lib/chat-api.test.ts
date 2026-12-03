@@ -56,4 +56,21 @@ describe("streamChat", () => {
     const createBody = JSON.parse(fetchMock.mock.calls[1][1].body as string);
     expect(createBody.model).toBe("gpt-6-sol");
   });
+
+  it("handles CRLF SSE line endings, malformed frames, and trailing events without double-newline", async () => {
+    const events = 'event: thread\r\ndata: {"thread_id":"t2"}\r\n\r\n'
+      + 'event: delta\r\ndata: {broken-json}\r\n\r\n'
+      + 'event: delta\r\ndata: {"text":"Ổn"}\r\n\r\n'
+      + 'event: done\r\ndata: {"message_id":9,"intent":"general","thread_id":"t2"}';
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([events])));
+    const { streamChat } = await import("./chat-api");
+    const seen: string[] = [];
+    let text = "";
+    await streamChat({ message: "hi", threadId: null, profile: defaultProfile, selectedIds: [] }, (event) => {
+      seen.push(event.event);
+      if (event.event === "delta") text += event.data.text;
+    });
+    expect(seen).toEqual(["thread", "delta", "done"]);
+    expect(text).toBe("Ổn");
+  });
 });

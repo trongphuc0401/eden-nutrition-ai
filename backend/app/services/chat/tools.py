@@ -44,17 +44,23 @@ def find_ingredients(message: str, limit: int = 12) -> tuple[list[dict[str, Any]
             if slug and not slug.startswith("ing-"):
                 names.append((slug, ingredient_id))
     names.sort(key=lambda pair: -len(pair[0]))
+    # families: a bare word that starts several ingredient names ("chuoi" -> "chuoi-tay", "chuoi-tieu").
+    # Accents decide between words that collide without them (dứa / dưa / đũa, buổi / bưởi):
+    # when the user typed accents on a single-word token, skip single-word ingredients with different accents.
+    typed = {slugify(word): word for word in re.findall(r"\w+", message.lower())}
     positions: dict[str, int] = {}  # ingredient_id -> where the user mentioned it, to answer in their order
     consumed = text
     for slug, ingredient_id in names:
+        if "-" not in slug:
+            user_word = typed.get(slug, "")
+            has_accents = bool(user_word) and slugify(user_word) != user_word
+            item_words = [items[ingredient_id]["name"].lower(), *(a.lower() for a in items[ingredient_id].get("aliases", []))]
+            if has_accents and user_word not in item_words:
+                continue
         at = consumed.find(f"-{slug}-")
         if at >= 0 and ingredient_id not in positions:
             positions[ingredient_id] = at
             consumed = consumed.replace(f"-{slug}-", "-" + "#" * len(slug) + "-")
-    # families: a bare word that starts several ingredient names ("chuoi" -> "chuoi-tay", "chuoi-tieu").
-    # Accents decide between words that collide without them (dứa / dưa / đũa): when the user typed accents,
-    # names whose first word matches exactly win over accent-free matches.
-    typed = {slugify(word): word for word in re.findall(r"\w+", message.lower())}
     for token in [t for t in consumed.strip("-").split("-") if t and "#" not in t and t not in STOPWORDS and len(t) >= 2]:
         at = consumed.find(f"-{token}-")
         family = [(ingredient_id, items[ingredient_id]["name"].lower().split()[0]) for slug, ingredient_id in names
@@ -168,6 +174,50 @@ def catalog_ids(month: int | None = None, hometown: str | None = None) -> set[st
     from app.services.frontend_service import build_ingredient_catalog
 
     return {row["id"] for row in build_ingredient_catalog(month, hometown)}
+
+
+def discover_ingredients(message: str, profile: dict[str, Any], limit: int = 5) -> tuple[str, list[dict[str, Any]]]:
+    """Filter and rank safe catalog ingredients by requested nutrition attribute (low sugar, high fiber, etc.)."""
+    text = f"-{slugify(message)}-"
+    blocked = blocked_ingredient_ids(profile)
+    pool = [item for item in _canonical().values() if item["ingredient_id"] not in blocked]
+
+    if any(k in text for k in ("-it-duong-", "-duong-thap-", "-it-ngot-")):
+        ranked = sorted(
+            (i for i in pool if (i.get("per_100g") or {}).get("sugar") is not None),
+            key=lambda i: (i["per_100g"]["sugar"], i.get("category") != "fruit", i["name"]),
+        )
+        return "ít đường", ranked[:limit]
+    if any(k in text for k in ("-nhieu-chat-xo-", "-giau-chat-xo-")):
+        ranked = sorted(
+            (i for i in pool if (i.get("per_100g") or {}).get("fiber") is not None),
+            key=lambda i: (-i["per_100g"]["fiber"], i["name"]),
+        )
+        return "giàu chất xơ", ranked[:limit]
+    if any(k in text for k in ("-nhieu-protein-", "-giau-protein-", "-nhieu-dam-", "-giau-dam-")):
+        ranked = sorted(
+            (i for i in pool if (i.get("per_100g") or {}).get("protein") is not None),
+            key=lambda i: (-i["per_100g"]["protein"], i["name"]),
+        )
+        return "giàu protein", ranked[:limit]
+    if any(k in text for k in ("-it-calo-", "-it-nang-luong-")):
+        ranked = sorted(
+            (i for i in pool if (i.get("per_100g") or {}).get("calories") is not None),
+            key=lambda i: (i["per_100g"]["calories"], i.get("category") != "fruit", i["name"]),
+        )
+        return "ít năng lượng", ranked[:limit]
+    if any(k in text for k in ("-it-beo-", "-it-chat-beo-")):
+        ranked = sorted(
+            (i for i in pool if (i.get("per_100g") or {}).get("fat") is not None),
+            key=lambda i: (i["per_100g"]["fat"], i.get("category") != "fruit", i["name"]),
+        )
+        return "ít chất béo", ranked[:limit]
+    refreshing_ids = {"dua-chuot", "thanh-long", "buoi", "cam", "dua-hau", "oi", "can-tay"}
+    ranked = sorted(
+        (i for i in pool if (i.get("per_100g") or {}).get("calories") is not None),
+        key=lambda i: (i["ingredient_id"] not in refreshing_ids, i["per_100g"]["calories"], i["name"]),
+    )
+    return "thanh mát", ranked[:limit]
 
 
 def data_context() -> dict[str, Any]:
