@@ -397,9 +397,66 @@ class MechanicalRepairTests(unittest.TestCase):
         self.assertEqual(set(proposal.suggested_ingredient_ids), {item.ingredient_id for item in proposal.ingredients})
 
     def test_prompt_includes_per_100g_facts_and_thresholds(self) -> None:
-        from app.services.recipe_generation_service import _prompt
+        from app.services.recipe_generation_service import _prompt, _threshold_summary
+        from app.services.personalization_service import energy_plan
 
         selected, _ = resolve_ingredients(["cam"])
         prompt_text = _prompt(PROFILE, selected, 1, "Ít đường", True, [], None)
         self.assertIn("per_100g", prompt_text)
+        self.assertIn("carb_g", prompt_text)
+        self.assertIn("sodium_mg", prompt_text)
         self.assertIn("Ngưỡng dinh dưỡng mục tiêu mỗi khẩu phần", prompt_text)
+        summary = {row["nutrient"]: row for row in _threshold_summary(energy_plan(PROFILE))}
+        self.assertIn("fat", summary)
+        self.assertIn("carbohydrate", summary)
+        self.assertGreaterEqual(summary["protein"]["min"], 10)
+        self.assertGreaterEqual(summary["fiber"]["min"], 5)
+
+    @patch("app.services.recipe_generation_service._call_zai")
+    def test_auto_selected_unbalanced_recipe_triggers_nutrition_repair(self, call_zai) -> None:
+        call_zai.side_effect = [
+            (
+                {
+                    "title": "Sinh tố quá béo thiếu đạm",
+                    "ingredients": [
+                        {"ingredient_id": "cam", "amount": 150, "unit": "g", "reason": "trái cây"},
+                        {"ingredient_id": "hat-chia", "amount": 50, "unit": "g", "reason": "chất xơ"},
+                    ],
+                    "suggested_ingredient_ids": ["cam", "hat-chia"],
+                    "steps": ["Rửa cam.", "Cho nguyên liệu vào máy.", "Xay mịn và dùng ngay."],
+                    "prep_minutes": 5,
+                    "rationale": "Giàu chất xơ.",
+                },
+                {},
+                "glm-4.7-flash",
+            ),
+            (
+                {
+                    "title": "Sinh tố cân bằng",
+                    "ingredients": [
+                        {"ingredient_id": "cam", "amount": 120, "unit": "g", "reason": "trái cây"},
+                        {"ingredient_id": "sua-dau-nanh", "amount": 250, "unit": "g", "reason": "giàu đạm"},
+                        {"ingredient_id": "yen-mach", "amount": 20, "unit": "g", "reason": "tạo sánh"},
+                        {"ingredient_id": "hat-chia", "amount": 10, "unit": "g", "reason": "chất xơ"},
+                    ],
+                    "suggested_ingredient_ids": ["cam", "sua-dau-nanh", "yen-mach", "hat-chia"],
+                    "steps": ["Rửa cam.", "Cho nguyên liệu vào máy.", "Xay mịn và dùng ngay."],
+                    "prep_minutes": 5,
+                    "rationale": "Cân bằng đạm và chất xơ.",
+                },
+                {},
+                "glm-4.7-flash",
+            ),
+        ]
+        with patch.object(settings, "report_recipe_mode", "zai"), patch.object(settings, "zai_api_key", "test-key"):
+            proposal, metadata = generate_recipe_proposal(
+                profile=PROFILE,
+                selected=[],
+                servings=1,
+                user_prompt="bữa phụ giảm cân",
+                allow_suggestions=True,
+                rejected_ids=[],
+            )
+        self.assertEqual(call_zai.call_count, 2)
+        self.assertEqual(metadata["repairs"], 1)
+        self.assertIn("sua-dau-nanh", [item.ingredient_id for item in proposal.ingredients])
