@@ -332,7 +332,7 @@ def _prompt(
         "title": "string",
         "ingredients": [{"ingredient_id": "catalog-id", "amount": 120, "unit": "g", "reason": "string"}],
         "suggested_ingredient_ids": [],
-        "omitted_selected": [{"ingredient_id": "id", "reason": "string"}],
+        "omitted_selected": [],
         "steps": ["step 1", "step 2", "step 3"],
         "prep_minutes": 10,
         "rationale": "string",
@@ -359,14 +359,17 @@ def _prompt(
             "Nếu input không đủ hoặc không thể tạo công thức hợp lệ, điền unable_reason.",
             f"Có thể đề nghị bổ sung: {allow_suggestions}. Mọi ID bổ sung phải có trong suggested_ingredient_ids.",
             *(
-                ["Người dùng chưa chọn nguyên liệu sẵn: hãy tự chọn 3–4 nguyên liệu phù hợp nhất với hồ sơ, khẩu vị, mùa vụ và chuẩn dinh dưỡng (toàn bộ ID đưa vào suggested_ingredient_ids)."]
-                if not selected_ids
-                else []
+                [
+                    "Mọi ID trong 'Nguyên liệu đã chọn' (trừ ID bị chặn) BẮT BUỘC phải có mặt trong 'ingredients' với định lượng hợp lý (> 0), kể cả khi in_season=false (trái mùa) hoặc thiếu một vài chỉ số dinh dưỡng; không được tự ý bỏ hoặc thay thế.",
+                    *([] if allow_suggestions else ["Không được thêm bất kỳ nguyên liệu nào ngoài 'Nguyên liệu đã chọn'."]),
+                ]
+                if selected_ids
+                else ["Người dùng chưa chọn nguyên liệu sẵn: hãy tự chọn 3–4 nguyên liệu phù hợp nhất với hồ sơ, khẩu vị, mùa vụ và chuẩn dinh dưỡng (toàn bộ ID đưa vào suggested_ingredient_ids)."]
             ),
             f"Số khẩu phần: {servings}",
             *([f"Mục tiêu năng lượng cá nhân: {describe(plan)} Chọn định lượng hướng tới khoảng này."] if plan else []),
             *([f"Ngưỡng dinh dưỡng mục tiêu mỗi khẩu phần: {json.dumps(thresholds, ensure_ascii=False)}"] if thresholds else []),
-            "Ưu tiên nguyên liệu in_season=true (đúng mùa tại vùng của người dùng), khẩu vị và nguyên liệu người dùng ưa thích.",
+            "Chỉ ưu tiên nguyên liệu in_season=true (đúng mùa tại vùng của người dùng) khi tự chọn hoặc đề xuất thêm nguyên liệu mới ngoài danh sách người dùng đã chọn.",
             f"Hồ sơ tối thiểu hóa dữ liệu: {json.dumps(profile, ensure_ascii=False)}",
             f"Nguyên liệu đã chọn: {json.dumps(selected_ids, ensure_ascii=False)}",
             f"ID bị chặn/từ chối: {json.dumps(sorted(blocked.union(rejected_ids)), ensure_ascii=False)}",
@@ -591,6 +594,13 @@ def validate_proposal(
             errors.append(f"lượng nguyên liệu vượt giới hạn: {item.ingredient_id}")
     if len(ids) != len(set(ids)):
         errors.append("công thức chứa ingredient_id trùng lặp")
+    required_selected = {i for i in selected_ids if i in canonical and i not in blocked}
+    missing_selected = sorted(required_selected - set(ids))
+    if missing_selected:
+        errors.append(
+            "công thức phải giữ lại toàn bộ nguyên liệu người dùng đã chọn, kể cả trái mùa "
+            f"(đang thiếu: {', '.join(missing_selected)})"
+        )
     extra = set(ids) - selected_ids
     if extra != set(proposal.suggested_ingredient_ids):
         errors.append("suggested_ingredient_ids không khớp nguyên liệu bổ sung")

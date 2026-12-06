@@ -7,7 +7,7 @@ import type { ChatModelList } from "@/lib/chat-api";
 import type { Ingredient, Profile } from "@/lib/types";
 
 type ReportModelChoice = { list: ChatModelList | null; value: string | null; onChange: (model: string) => void };
-type Props = { profile: Profile; selected: Ingredient[]; openSelector: () => void; createReport: () => void; busy: boolean; reportModel?: ReportModelChoice };
+type Props = { profile: Profile; selected: Ingredient[]; openSelector: () => void; createReport: () => void; createStrictReport?: () => void; busy: boolean; reportModel?: ReportModelChoice };
 
 function Section({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
@@ -23,7 +23,7 @@ function EditButton({ label, onClick }: { label: string; onClick: () => void }) 
 }
 
 /** Chosen ingredients and notes the AI is using. */
-export function ContextPanelBody({ profile, selected, openSelector, createReport, busy, reportModel }: Props) {
+export function ContextPanelBody({ profile, selected, openSelector, createReport, createStrictReport, busy, reportModel }: Props) {
   return (
     <div className="space-y-3">
       <Section title={`Nguyên liệu đã chọn (${selected.length})`} action={<EditButton label="Chỉnh sửa nguyên liệu" onClick={openSelector} />}>
@@ -33,7 +33,10 @@ export function ContextPanelBody({ profile, selected, openSelector, createReport
         ) : <p className="text-sm text-muted">Chưa chọn nguyên liệu — AI có thể tự đề xuất theo hồ sơ của bạn.</p>}
         <div className="mt-3 flex flex-col gap-2">
           {selected.length > 0
-            ? <Button size="sm" className="w-full" onClick={createReport} disabled={busy}>Tạo báo cáo với nguyên liệu này</Button>
+            ? <>
+              <Button size="sm" variant="primary" className="w-full" onClick={createReport} disabled={busy}>Tạo báo cáo với nguyên liệu này</Button>
+              {createStrictReport && <Button size="sm" className="w-full" onClick={createStrictReport} disabled={busy}>Chỉ dùng nguyên liệu đã chọn</Button>}
+            </>
             : <>
               <Button size="sm" variant="primary" className="w-full" onClick={createReport} disabled={busy}>AI tự đề xuất công thức</Button>
               <Button size="sm" className="w-full" onClick={openSelector}>Mở danh mục nguyên liệu</Button>

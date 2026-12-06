@@ -26,12 +26,14 @@ function SmoothieEmblem() {
 export function EmptyWorkspace({
   selectIngredients,
   start,
+  startStrict,
   outsideScope = false,
   hasSelected = false,
   reportModel,
 }: {
   selectIngredients: () => void;
   start: () => void;
+  startStrict?: () => void;
   outsideScope?: boolean;
   hasSelected?: boolean;
   reportModel?: ReportModelChoice;
@@ -43,10 +45,15 @@ export function EmptyWorkspace({
         <h2 className="mt-3 text-xl font-semibold leading-snug text-strong sm:mt-4 sm:text-2xl">Tạo ly sinh tố hợp với bạn</h2>
         <p className="mt-2 text-sm leading-6 text-muted sm:mt-3 sm:text-base sm:leading-7">Bạn có thể chọn nguyên liệu yêu thích, hoặc để AI tự đề xuất công thức dựa trên hồ sơ, khẩu vị, dị ứng và chuẩn dinh dưỡng.</p>
         {outsideScope && <p className="mt-4 rounded-xl border border-yellow-line bg-yellow-soft p-3.5 text-left text-sm leading-6 text-yellow-text sm:mt-5 sm:p-4">Hồ sơ có BMI dưới 23 (ngoài nhóm thừa cân/béo phì trong thử nghiệm). Bạn vẫn có thể tạo công thức và báo cáo PDF; AI sẽ điều chỉnh mức năng lượng phù hợp thể trạng của bạn.</p>}
-        <div className="mt-5 flex flex-col justify-center gap-2.5 sm:mt-6 sm:flex-row sm:gap-3">
+        <div className="mt-5 flex flex-col justify-center gap-2.5 sm:mt-6 sm:flex-row sm:flex-wrap sm:gap-3">
           <Button onClick={selectIngredients}>Chọn nguyên liệu</Button>
           <Button variant="primary" onClick={start}>{hasSelected ? "Tạo báo cáo PDF" : "AI tự đề xuất & tạo PDF"}</Button>
         </div>
+        {hasSelected && startStrict && (
+          <div className="mt-2.5">
+            <Button size="sm" variant="ghost" onClick={startStrict}>Chỉ dùng nguyên liệu đã chọn (không thêm gợi ý)</Button>
+          </div>
+        )}
         {reportModel?.list && reportModel.value && (
           <div className="mt-3 inline-flex max-w-full items-center justify-center gap-1 rounded-full border border-line bg-card py-0.5 pl-3 pr-1.5 text-xs text-muted sm:mt-4">
             <span className="shrink-0">Model báo cáo:</span>

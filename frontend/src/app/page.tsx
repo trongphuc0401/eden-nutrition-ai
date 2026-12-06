@@ -207,14 +207,14 @@ export default function Home() {
     }
   };
   const onStep = (step: number) => dispatchGeneration({ type: "STEP", step });
-  const begin = async (prompt = "", ids?: string[]) => {
+  const begin = async (prompt = "", ids?: string[], allowSuggestions = true) => {
     const chosen = ids ?? selectedIds;
     if (!profile.hometown.trim()) {
       go("profile");
       openToast("Vui lòng chọn quê quán (bắt buộc) trong hồ sơ trước khi tạo công thức.", "error");
       return;
     }
-    const parsed = generationInputSchema.safeParse({ profile, ingredientIds: chosen, allowSuggestions: true, prompt: prompt || undefined, model: reportModel ?? undefined });
+    const parsed = generationInputSchema.safeParse({ profile, ingredientIds: chosen, allowSuggestions, prompt: prompt || undefined, model: reportModel ?? undefined });
     if (!parsed.success) { openToast(parsed.error.issues[0]?.message ?? "Yêu cầu chưa hợp lệ.", "error"); return; }
     setContextOpen(false);
     await runWorkflow((signal) => generateReport(parsed.data, onStep, signal), "Không thể tạo báo cáo.");
@@ -293,17 +293,17 @@ export default function Home() {
     threads: chat.threads, activeThreadId: chat.threadId, onSelectThread: (id: string) => void handleSelectThread(id), onDeleteThread: (id: string) => void handleDeleteThread(id),
   };
   const reportModelChoice = { list: reportModelList, value: reportModel, onChange: setReportModel };
-  const contextProps = { profile, selected, openSelector: () => setShowPicker(true), createReport: () => void begin(), busy, reportModel: reportModelChoice };
+  const contextProps = { profile, selected, openSelector: () => setShowPicker(true), createReport: () => void begin(), createStrictReport: () => void begin("", undefined, false), busy, reportModel: reportModelChoice };
 
   const workspace = (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div ref={workspaceScrollRef} onScroll={syncScrollDown} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-3 pt-3 pb-4 sm:px-6 sm:pt-6 lg:pr-0">
         {chat.messages.length === 0 && !currentReport && status === "idle"
-          ? <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center"><EmptyWorkspace selectIngredients={() => setShowPicker(true)} start={() => void begin()} outsideScope={!inScope(profile)} hasSelected={selected.length > 0} reportModel={reportModelChoice} /></div>
+          ? <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center"><EmptyWorkspace selectIngredients={() => setShowPicker(true)} start={() => void begin()} startStrict={() => void begin("", undefined, false)} outsideScope={!inScope(profile)} hasSelected={selected.length > 0} reportModel={reportModelChoice} /></div>
           : <>
             {chat.messages.length > 0 && <ChatThread messages={chat.messages} onAction={handleChatAction} onRetry={(prompt, id) => void chat.retry(prompt, id)} onEditPrompt={(prompt) => setDraftPrompt({ text: prompt, key: Date.now() })} onCopy={copyText} busy={busy} />}
             {status === "generating" && <div ref={reportSectionRef} className="mx-auto w-full max-w-3xl"><Processing current={generation.activeStep} hometown={profile.hometown} onStop={stopGeneration} /></div>}
-            {status === "awaiting_confirmation" && generation.pendingConfirmation && <div ref={reportSectionRef} className="mx-auto w-full max-w-3xl"><ConfirmationPanel pending={generation.pendingConfirmation} catalog={catalog} confirm={(ids) => void confirmSuggestions(ids)} cancel={() => void cancelConfirmation()} /></div>}
+            {status === "awaiting_confirmation" && generation.pendingConfirmation && <div ref={reportSectionRef} className="mx-auto w-full max-w-3xl"><ConfirmationPanel pending={generation.pendingConfirmation} catalog={catalog} selected={selected} confirm={(ids) => void confirmSuggestions(ids)} cancel={() => void cancelConfirmation()} /></div>}
             {(status === "error" || status === "stopped" || status === "blocked") && (
               <div className="mx-auto w-full max-w-3xl rounded-card border border-coral-line bg-coral-soft p-5 sm:p-6">
                 <h2 className="text-xl font-semibold text-strong">{status === "stopped" ? "Bạn đã dừng yêu cầu" : status === "blocked" ? "Chưa thể tạo công thức" : "Không thể tạo công thức"}</h2>
