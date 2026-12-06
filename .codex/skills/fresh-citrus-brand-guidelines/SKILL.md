@@ -36,19 +36,20 @@ Follow this order before writing UI code:
 
 Use the exact palette from the guideline as the foundation:
 
-- Brand primary orange: `#F97316`.
-- Accessible primary action: `#C2410C`.
-- Primary hover: `#9A3412`.
-- Deep brown: `#3A220D`.
-- Surface cream: `#FFFDF5`.
+- Brand primary citrus: `#FF8A3D` (fill/accent only, never text on light).
+- Accessible primary action, Deep Grove: `#16332B` (white text).
+- Primary hover: `#0E241E`.
+- Deep Grove headings/strong text: `#16332B`; body ink `#1C2B26`; muted `#55665F`.
+- Surface cream: `#FFF7EA`.
 - Card white: `#FFFFFF`.
-- Border soft: `#F1E7D8`.
-- Fresh green: `#84CC16`.
+- Border soft: `#EEE6D6`.
+- Lime Zest (decorative only): `#C9E86A`.
+- Functional green: `#5C8F22`; green text `#3F6212`.
 - Lemon yellow: `#FACC15`.
 - Coral pink: `#FB7185`.
 - Error coral: `#E11D48`.
 
-Keep screens mostly cream, white, and warm neutral. Use citrus colors as meaningful signals, not decoration. Follow the guideline's recommended ratio: 60% cream/white/warm neutrals, 15% orange accents, 10% deep brown text, 7% green, 5% yellow, 3% coral.
+Keep screens mostly cream, white, and warm neutral. Use citrus colors as meaningful signals, not decoration. Follow the guideline's recommended ratio: 60% cream/white/warm neutrals, 15% citrus accents, 10% Deep Grove text, 7% green, 5% yellow, 3% coral.
 
 Use Playfair Display mainly for landing hero and emotional marketing headings. Use Poppins for app UI, body text, buttons, form fields, dashboards, and AI responses.
 
@@ -56,8 +57,8 @@ Use Playfair Display mainly for landing hero and emotional marketing headings. U
 
 Follow these guardrails:
 
-- Use accessible dark orange for primary buttons with white text.
-- Do not overuse orange; use it to guide attention.
+- Use Deep Grove `#16332B` for primary buttons with white text; logo assets live in `frontend/public/brand`.
+- Do not overuse citrus; use it to guide attention. Text on a citrus fill is Deep Grove, never white.
 - Use green for healthy, positive, completed, or nutrition-success states.
 - Use yellow for tips, energy, waiting, and confirmation states.
 - Use coral sparingly for favorites, warmth, errors, or destructive moments.

@@ -18,10 +18,26 @@ export function ProfileChips({ profile }: { profile: NonNullable<ReportDetail["p
   );
 }
 
-function Tile({ title, children, footer }: { title: string; children: ReactNode; footer?: ReactNode }) {
+/**
+ * Each score keeps its own colour on every smoothie tone, so the three tiles never blend into the page tint.
+ * text is ≥ 6:1 on white and on soft; bar is decorative.
+ */
+const METRIC = {
+  fit: { bar: "#FF8A3D", soft: "#FFF1E3", text: "#9A3D0B", icon: "sparkles" },
+  season: { bar: "#8CC63F", soft: "#F4FAE1", text: "#3F6212", icon: "leaf" },
+  safe: { bar: "#38A3E0", soft: "#EAF5FC", text: "#0B5A85", icon: "shield" },
+  conflict: { bar: "#F43F5E", soft: "#FFF0F3", text: "#BE123C", icon: "alert" },
+} as const;
+type Metric = (typeof METRIC)[keyof typeof METRIC];
+
+function Tile({ title, metric, children, footer }: { title: string; metric: Metric; children: ReactNode; footer?: ReactNode }) {
   return (
-    <div className="flex flex-col rounded-xl border border-line bg-cream p-4">
-      <h4 className="text-sm text-muted">{title}</h4>
+    <div className="relative flex flex-col overflow-hidden rounded-xl border border-[var(--tone-line)] bg-card p-4 pt-5" style={{ color: metric.text }}>
+      <span aria-hidden="true" className="absolute inset-x-0 top-0 h-1" style={{ background: metric.bar }} />
+      <h4 className="flex items-center gap-2 text-sm font-semibold">
+        <span aria-hidden="true" className="grid size-7 place-items-center rounded-lg" style={{ background: metric.soft }}><Icon name={metric.icon} className="size-4" /></span>
+        {title}
+      </h4>
       <div className="mt-2 flex items-baseline gap-1">{children}</div>
       {footer && <div className="mt-2 text-xs text-muted">{footer}</div>}
     </div>
@@ -34,22 +50,21 @@ export function ScoreTiles({ detail }: { detail: ReportDetail }) {
   const conflicts = allergen?.conflicts.length ?? 0;
   return (
     <div className="grid gap-3 sm:grid-cols-3">
-      <Tile title="Mức phù hợp với bạn" footer={fit && (
+      <Tile title="Mức phù hợp với bạn" metric={METRIC.fit} footer={fit && (
         fit.breakdown.length ? (
           <details>
-            <summary className="cursor-pointer font-medium text-action">Vì sao bị trừ điểm</summary>
+            <summary className="cursor-pointer font-medium" style={{ color: METRIC.fit.text }}>Vì sao bị trừ điểm</summary>
             <ul className="mt-1.5 space-y-1">{fit.breakdown.map((row) => <li key={row.label} className="flex justify-between gap-2"><span>{row.label}</span><span className="font-semibold text-strong">{row.points}</span></li>)}</ul>
           </details>
         ) : "Đạt mọi ngưỡng đã kiểm tra"
       )}>
-        {fit ? <><strong className="text-4xl font-semibold text-action">{fit.value}</strong><span className="text-muted">/100</span></> : <span className="text-sm text-muted">Chưa đủ dữ liệu</span>}
+        {fit ? <><strong className="text-4xl font-semibold">{fit.value}</strong><span className="text-muted">/100</span></> : <span className="text-sm text-muted">Chưa đủ dữ liệu</span>}
       </Tile>
-      <Tile title="Điểm mùa vụ" footer={detail.seasonalScore !== null ? `Theo khối lượng nguyên liệu tươi, tháng ${detail.month}` : "Chưa có lịch mùa cho nguyên liệu đã chọn"}>
-        {detail.seasonalScore !== null ? <><strong className="text-4xl font-semibold text-green-text">{detail.seasonalScore}</strong><span className="text-muted">/100</span></> : <span className="text-sm text-muted">—</span>}
+      <Tile title="Điểm mùa vụ" metric={METRIC.season} footer={detail.seasonalScore !== null ? `Theo khối lượng nguyên liệu tươi, tháng ${detail.month}` : "Chưa có lịch mùa cho nguyên liệu đã chọn"}>
+        {detail.seasonalScore !== null ? <><strong className="text-4xl font-semibold">{detail.seasonalScore}</strong><span className="text-muted">/100</span></> : <span className="text-sm text-muted">—</span>}
       </Tile>
-      <Tile title="An toàn dị ứng" footer={allergen?.checked.length ? `Đã đối chiếu: ${allergen.checked.join(", ")}` : "Hồ sơ chưa khai báo dị ứng"}>
-        <Icon name={conflicts ? "alert" : "shield"} className={`size-7 self-center ${conflicts ? "text-coral-strong" : "text-green-text"}`} />
-        <strong className={`text-4xl font-semibold ${conflicts ? "text-coral-strong" : "text-strong"}`}>{conflicts}</strong>
+      <Tile title="An toàn dị ứng" metric={conflicts ? METRIC.conflict : METRIC.safe} footer={allergen?.checked.length ? `Đã đối chiếu: ${allergen.checked.join(", ")}` : "Hồ sơ chưa khai báo dị ứng"}>
+        <strong className="text-4xl font-semibold">{conflicts}</strong>
         <span className="text-muted">xung đột</span>
       </Tile>
     </div>
@@ -74,12 +89,12 @@ export function PrepSteps({ detail }: { detail: ReportDetail }) {
   return (
     <section aria-labelledby="prep-steps">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 id="prep-steps" className="font-semibold text-strong">Quá trình thực hiện</h3>
+        <h3 id="prep-steps" className="font-semibold text-[var(--tone-text)]">Quá trình thực hiện</h3>
         {detail.prepMinutes && <span className="text-sm text-muted">Tổng khoảng {detail.prepMinutes} phút</span>}
       </div>
       <ol className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {detail.steps.map((step, index) => (
-          <li key={step.detail} className="flex gap-3 rounded-xl border border-line bg-card p-3">
+          <li key={step.detail} className="flex gap-3 rounded-xl border border-[var(--tone-line)] bg-card p-3">
             <span className="relative grid size-10 shrink-0 place-items-center rounded-xl bg-orange-soft text-action">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" className="size-5" aria-hidden><path d={STEP_PATHS[step.kind]} /></svg>
               <span className="absolute -left-1.5 -top-1.5 rounded-full bg-action px-1.5 text-[10px] font-semibold leading-4 text-white">B{index + 1}</span>

@@ -119,7 +119,7 @@ def _load_from_database() -> ReferenceSnapshot:
         rows = conn.execute(text("""
             SELECT i.id, i.ingredient_code, i.name_vi, i.name_en, i.category, i.processing_state, i.allowed_for_smoothie,
                    i.data_status, i.growing_regions, i.primary_source_code,
-                   i.image_url, i.image_license, i.image_status, i.color_group, i.visual_role, i.visual_shape, i.cover_image_file,
+                   i.image_url, i.image_license, i.image_author, i.image_status, i.color_group, i.visual_role, i.visual_shape, i.cover_image_file,
                    s.title AS source_title, s.url_or_file AS source_url, s.reliability_level
               FROM ingredients i
               LEFT JOIN data_sources s ON s.source_code = i.primary_source_code
@@ -240,6 +240,7 @@ def _load_from_database() -> ReferenceSnapshot:
             "usable": bool(row["allowed_for_smoothie"]) and known >= 4,
             "image_url": row.get("image_url"),
             "image_license": row.get("image_license"),
+            "image_author": row.get("image_author"),
             "image_status": row.get("image_status") or "missing",
             "color_group": row.get("color_group"),
             "visual_role": row.get("visual_role"),

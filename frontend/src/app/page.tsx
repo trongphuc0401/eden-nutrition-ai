@@ -285,10 +285,10 @@ export default function Home() {
   const contextProps = { profile, selected, openSelector: () => setShowPicker(true), createReport: () => void begin(), busy, reportModel: reportModelChoice };
 
   const workspace = (
-    <section className="flex min-h-full min-w-0 flex-1 flex-col">
-      <div className="flex-1 space-y-6 pb-4">
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-3 pt-3 pb-4 sm:px-6 sm:pt-6 lg:pr-0">
         {chat.messages.length === 0 && !currentReport && status === "idle"
-          ? <EmptyWorkspace selectIngredients={() => setShowPicker(true)} start={() => void begin()} outsideScope={!inScope(profile)} hasSelected={selected.length > 0} reportModel={reportModelChoice} />
+          ? <div className="flex min-h-full flex-col justify-center"><EmptyWorkspace selectIngredients={() => setShowPicker(true)} start={() => void begin()} outsideScope={!inScope(profile)} hasSelected={selected.length > 0} reportModel={reportModelChoice} /></div>
           : <>
             {chat.messages.length > 0 && <ChatThread messages={chat.messages} onAction={handleChatAction} onRetry={(prompt, id) => void chat.retry(prompt, id)} onEditPrompt={(prompt) => setDraftPrompt({ text: prompt, key: Date.now() })} onCopy={copyText} busy={busy} />}
             {status === "generating" && <div ref={reportSectionRef}><Processing current={generation.activeStep} hometown={profile.hometown} onStop={stopGeneration} /></div>}
@@ -326,7 +326,7 @@ export default function Home() {
           </>}
       </div>
       {status !== "generating" && status !== "awaiting_confirmation" && (
-        <div className="sticky bottom-0 z-20 mt-auto bg-gradient-to-t from-card via-card/95 to-transparent pt-3">
+        <div className="shrink-0 bg-card px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:pt-2 sm:pb-5 lg:pr-0">
           <PromptBox key={draftPrompt?.key ?? 0} initialValue={draftPrompt?.text ?? ""} onSubmit={(text) => void chat.send(text)} busy={chat.streaming} onStop={chat.stop} showSuggestions={chat.messages.length === 0 && !currentReport}
             model={{ list: chat.modelList, value: chat.model, onChange: chat.setModel }} />
         </div>
@@ -346,9 +346,9 @@ export default function Home() {
         <Sidebar {...sidebarProps} />
         <section className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-card xl:rounded-panel xl:border xl:border-line xl:shadow-card">
           <Topbar title={TITLES[view]} onMenu={() => setMenuOpen(true)} onContext={showContext ? () => setContextOpen(true) : undefined} user={user} onOpenProfile={() => go("profile")} onOpenAccount={() => setAccountOpen(true)} onLogout={() => void signOut()} />
-          <div className="flex min-h-0 flex-1 gap-6 overflow-y-auto p-4 sm:p-6 lg:items-start">
+          <div className={view === "workspace" ? "flex min-h-0 flex-1 gap-6 overflow-hidden lg:pr-6" : "flex min-h-0 flex-1 gap-6 overflow-y-auto p-4 sm:p-6 lg:items-start"}>
             {content}
-            {showContext && <ContextPanel {...contextProps} />}
+            {showContext && (view === "workspace" ? <div className="hidden shrink-0 lg:block lg:py-6"><ContextPanel {...contextProps} /></div> : <ContextPanel {...contextProps} />)}
           </div>
         </section>
       </div>

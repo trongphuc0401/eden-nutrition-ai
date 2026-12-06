@@ -45,10 +45,10 @@ export function Topbar({
   }, [dropdownOpen]);
 
   return (
-    <header className="sticky top-0 z-30 flex min-h-16 shrink-0 items-center justify-between gap-3 border-b border-line bg-card/95 px-4 shadow-bar backdrop-blur-md sm:px-6 lg:min-h-20">
-      <div className="flex min-w-0 items-center gap-2">
+    <header className="sticky top-0 z-30 flex min-h-14 shrink-0 items-center justify-between gap-2 border-b border-line bg-card/95 px-3 shadow-bar backdrop-blur-md sm:min-h-16 sm:gap-3 sm:px-6 lg:min-h-20">
+      <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
         <Button variant="ghost" icon className="xl:hidden" onClick={onMenu} aria-label="Mở điều hướng"><Icon name="menu" /></Button>
-        <h1 className="truncate text-h1-mobile font-semibold tracking-tight text-strong lg:text-h1">{title}</h1>
+        <h1 className="truncate text-lg font-semibold tracking-tight text-strong sm:text-2xl lg:text-h1">{title}</h1>
       </div>
       <div className="flex shrink-0 items-center gap-3">
         <span className="hidden items-center gap-2 rounded-full border border-green-line bg-green-soft px-3 py-1 text-xs font-semibold text-green-text sm:flex">

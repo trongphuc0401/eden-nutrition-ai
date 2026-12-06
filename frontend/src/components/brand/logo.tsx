@@ -1,20 +1,23 @@
-/** Eden Nutrition mark: a ripe fruit slice with a garden leaf (Fresh Citrus visual style). One mark everywhere (sidebar, sign-in). */
+/**
+ * Eden Nutrition mark (Citrus Grove palette): citrus slice + two-tone garden leaf + AI sparkle.
+ * Paths mirror scripts/generate-brand.mjs → public/brand/eden-mark.svg; regenerate there, then copy here.
+ */
+const MARK = {
+  grove: "#16332B",
+  citrus: "#FF8A3D",
+  lime: "#C9E86A",
+  cream: "#FFF7EA",
+};
+
 export function LogoMark({ className = "size-9" }: { className?: string }) {
   return (
     <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
-      <circle cx="32" cy="34" r="26" fill="var(--color-brand)" />
-      <circle cx="32" cy="34" r="21" fill="var(--color-orange-soft)" />
-      <path d="M32 16a18 18 0 0 1 11.4 4.1L32 34V16Z" fill="var(--color-peach)" />
-      <path d="M45.8 22.6A18 18 0 0 1 50 34H32l13.8-11.4Z" fill="var(--color-brand)" opacity=".85" />
-      <path d="M50 34a18 18 0 0 1-4.2 11.4L32 34h18Z" fill="var(--color-peach)" />
-      <path d="M43.4 47.9A18 18 0 0 1 32 52V34l11.4 13.9Z" fill="var(--color-brand)" opacity=".85" />
-      <path d="M32 52a18 18 0 0 1-11.4-4.1L32 34v18Z" fill="var(--color-peach)" />
-      <path d="M18.2 45.4A18 18 0 0 1 14 34h18L18.2 45.4Z" fill="var(--color-brand)" opacity=".85" />
-      <path d="M14 34a18 18 0 0 1 4.2-11.4L32 34H14Z" fill="var(--color-peach)" />
-      <path d="M20.6 20.1A18 18 0 0 1 32 16v18L20.6 20.1Z" fill="var(--color-brand)" opacity=".85" />
-      <circle cx="32" cy="34" r="3.5" fill="var(--color-cream)" />
-      <path d="M36 12c2.5-5.5 8.5-8 14-7-1 5.5-4.5 10-10.5 10.5-1.5.1-2.8-.8-3.5-3.5Z" fill="var(--color-green)" />
-      <path d="M36.5 12.5c4-2.5 7.5-4 11-5" stroke="var(--color-green-text)" strokeWidth="1.8" strokeLinecap="round" />
+      <path fill={MARK.citrus} fillRule="evenodd" d="M6 36A24 24 0 1 0 54 36A24 24 0 1 0 6 36ZM9.5 36A20.5 20.5 0 1 1 50.5 36A20.5 20.5 0 1 1 9.5 36Z" />
+      <circle cx="30" cy="36" r="20.5" fill={MARK.cream} />
+      <path fill={MARK.citrus} d="M31.7 34.3L37.94 20.41A17.5 17.5 0 0 1 45.59 28.06ZM32.4 36L46.64 30.59A17.5 17.5 0 0 1 46.64 41.41ZM31.7 37.7L45.59 43.94A17.5 17.5 0 0 1 37.94 51.59ZM30 38.4L35.41 52.64A17.5 17.5 0 0 1 24.59 52.64ZM28.3 37.7L22.06 51.59A17.5 17.5 0 0 1 14.41 43.94ZM27.6 36L13.36 41.41A17.5 17.5 0 0 1 13.36 30.59ZM28.3 34.3L14.41 28.06A17.5 17.5 0 0 1 22.06 20.41ZM30 33.6L24.59 19.36A17.5 17.5 0 0 1 35.41 19.36Z" />
+      <path fill={MARK.lime} d="M35.4 11.6C37.5 3.6 46 -0.4 57.4 1.2Z" />
+      <path fill={MARK.grove} d="M36.8 14.4L58.8 4C57.6 13.6 48.8 18.8 36.8 14.4Z" />
+      <path fill={MARK.citrus} d="M11 3.5Q12.1 9.9 18.5 11Q12.1 12.1 11 18.5Q9.9 12.1 3.5 11Q9.9 9.9 11 3.5Z" />
     </svg>
   );
 }

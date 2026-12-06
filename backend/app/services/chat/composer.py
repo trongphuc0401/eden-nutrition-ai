@@ -33,6 +33,7 @@ class Answer:
     actions: list[dict[str, Any]] = field(default_factory=list)
     ingredient_ids: list[str] = field(default_factory=list)
     facts: dict[str, Any] = field(default_factory=dict)
+    gallery: dict[str, Any] | None = None  # photo strip, sent before the text so pictures show while it streams
 
 
 def _fmt(value: float | None, unit: str) -> str:

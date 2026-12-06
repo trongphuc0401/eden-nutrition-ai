@@ -17,16 +17,21 @@ const COLOR_TINTS: Record<string, string> = {
 
 function hash(text: string) { let value = 0; for (const char of text) value = (value * 31 + char.charCodeAt(0)) >>> 0; return value; }
 
-type AvatarIngredient = Pick<Ingredient, "id" | "name" | "kind" | "image_url" | "color_group"> & { imageUrl?: string | null; colorGroup?: string | null };
+/** Brand tint for an ingredient without a usable photo: its color group first, else a stable pick by id. */
+export function ingredientTint(id: string, kind: string | null | undefined, colorGroup: string | null | undefined): string {
+  return (colorGroup && COLOR_TINTS[colorGroup]) || (kind === "fruit" ? FRUIT_TINTS[hash(id) % FRUIT_TINTS.length] : SUPPORT_TINT);
+}
+
+type AvatarIngredient =Pick<Ingredient, "id" | "name" | "kind" | "image_url" | "color_group"> & { imageUrl?: string | null; colorGroup?: string | null };
 
 /** Visual marker using DB image URL when available, falling back cleanly to a color-group initial avatar. */
-export function IngredientAvatar({ ingredient, size = "md" }: { ingredient: AvatarIngredient; size?: "sm" | "md" }) {
+export function IngredientAvatar({ ingredient, size = "md" }: { ingredient: AvatarIngredient; size?: "sm" | "row" | "md" }) {
   const imageUrl = ingredient.image_url ?? ingredient.imageUrl ?? null;
   const colorGroup = ingredient.color_group ?? ingredient.colorGroup ?? null;
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
-  const tint = (colorGroup && COLOR_TINTS[colorGroup]) || (ingredient.kind === "fruit" ? FRUIT_TINTS[hash(ingredient.id) % FRUIT_TINTS.length] : SUPPORT_TINT);
-  const dimensions = size === "sm" ? "size-5 text-[0.65rem]" : "size-10 text-base";
+  const tint = ingredientTint(ingredient.id, ingredient.kind, colorGroup);
+  const dimensions = size === "sm" ? "size-5 text-[0.65rem]" : size === "row" ? "size-8 text-xs" : "size-10 text-base";
 
   if (imageUrl && failedUrl !== imageUrl) {
     return (

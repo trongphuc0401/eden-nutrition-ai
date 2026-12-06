@@ -2,39 +2,49 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import logging
 import math
 import os
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from datetime import timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
+
+import httpx
+from PIL import Image
 
 from reportlab.lib.colors import HexColor
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
 from app.schemas.report_schema import NutritionReportDocument, PdfArtifact
 from app.services.report_enrichment import structured_steps
 
-# Fresh Citrus tokens (frontend/src/app/globals.css)
-BRAND = HexColor("#F97316")
-ACTION = HexColor("#C2410C")
-ORANGE_SOFT = HexColor("#FFF3E8")
-PEACH = HexColor("#FDBA74")
-CREAM = HexColor("#FFFDF5")
+# Fresh Citrus tokens, Citrus Grove palette (frontend/src/app/globals.css). Citrus is a fill only; text on it is STRONG.
+BRAND = HexColor("#FF8A3D")
+ACTION = HexColor("#16332B")
+ORANGE_SOFT = HexColor("#FFF1E3")
+PEACH = HexColor("#FFC49A")
+CREAM = HexColor("#FFF7EA")
 CARD = HexColor("#FFFFFF")
-LINE = HexColor("#F1E7D8")
-STRONG = HexColor("#3A220D")
-INK = HexColor("#2B1A0A")
-MUTED = HexColor("#6B5A45")
-SUBTLE = HexColor("#9A8A76")
-NEUTRAL_SOFT = HexColor("#F5F5F4")
-GREEN = HexColor("#84CC16")
-GREEN_TEXT = HexColor("#4D7C0F")
-GREEN_SOFT = HexColor("#F3FCE7")
-GREEN_LINE = HexColor("#D9F99D")
+LINE = HexColor("#EEE6D6")
+STRONG = HexColor("#16332B")
+INK = HexColor("#1C2B26")
+MUTED = HexColor("#55665F")
+SUBTLE = HexColor("#7A8A83")
+NEUTRAL_SOFT = HexColor("#F2F1EC")
+GREEN = HexColor("#5C8F22")
+LIME = HexColor("#C9E86A")
+GREEN_TEXT = HexColor("#3F6212")
+GREEN_SOFT = HexColor("#F4FAE1")
+GREEN_LINE = HexColor("#DDEFA6")
 YELLOW = HexColor("#FACC15")
 YELLOW_TEXT = HexColor("#A16207")
 YELLOW_SOFT = HexColor("#FFF8D6")
@@ -44,11 +54,35 @@ CORAL_SOFT = HexColor("#FFF0F3")
 CORAL_LINE = HexColor("#FECDD3")
 WHITE = HexColor("#FFFFFF")
 
+# Smoothie colour tone → page tint. Mirrors REPORT_TONES in frontend/src/features/workspace/report/report-tone.ts.
+TONES: dict[str, dict[str, Any]] = {
+    "orange": {"soft": HexColor("#FFF1E3"), "line": HexColor("#FFCFA8"), "accent": HexColor("#FF8A3D"), "text": HexColor("#9A3D0B")},
+    "yellow": {"soft": HexColor("#FFF8D6"), "line": HexColor("#FADF7A"), "accent": HexColor("#FACC15"), "text": HexColor("#854D0E")},
+    "red": {"soft": HexColor("#FFEEF1"), "line": HexColor("#FEBFCB"), "accent": HexColor("#F43F5E"), "text": HexColor("#9F1239")},
+    "green": {"soft": HexColor("#F4FAE1"), "line": HexColor("#D3E99A"), "accent": HexColor("#8CC63F"), "text": HexColor("#3F6212")},
+    "purple": {"soft": HexColor("#F6F0FF"), "line": HexColor("#DCC8FF"), "accent": HexColor("#A855F7"), "text": HexColor("#6B21A8")},
+    "cream": {"soft": HexColor("#FBF5EA"), "line": HexColor("#E8DABF"), "accent": HexColor("#D6B98C"), "text": HexColor("#6B5233")},
+}
+
+
+# Headings follow the smoothie tone (dark shade of the page tint, ≥ 6:1 on it). Set per render; ContextVar keeps threads apart.
+_TONE_TEXT: ContextVar[Any] = ContextVar("pdf_tone_text", default=STRONG)
+
+
+def report_tone(doc: NutritionReportDocument) -> dict[str, Any]:
+    group = doc.cover_color_group or next((item.color_group for item in doc.ingredients if item.color_group), None)
+    return TONES.get((group or "orange").lower(), TONES["orange"])
+
+logger = logging.getLogger(__name__)
 PAGE_W, PAGE_H = A4
 LEFT, RIGHT = 36.0, PAGE_W - 36.0
 CONTENT_W = RIGHT - LEFT
 BOTTOM = 62.0  # content stops above the disclaimer + footer
 VIETNAM_TZ = timezone(timedelta(hours=7))
+LOGO_PATH = Path(__file__).resolve().parents[1] / "assets" / "brand" / "eden-logo-horizontal.png"
+FONTS_DIR = Path(__file__).resolve().parents[1] / "assets" / "fonts"
+LOGO_RATIO = 900 / 372  # PNG size from the brand script (eden-logo-horizontal.svg viewBox 186 x 76, rendered 900 wide)
+LOGO_H = 34.0
 
 
 def _register_fonts() -> tuple[str, str]:
@@ -58,6 +92,7 @@ def _register_fonts() -> tuple[str, str]:
     if env_regular and env_bold:
         candidates.append(("ReportBody", "ReportBody-Bold", Path(env_regular), Path(env_bold)))
     candidates += [
+        ("SVN-Mont", "SVN-Mont-SemiBold", FONTS_DIR / "SVN-Mont-Regular.ttf", FONTS_DIR / "SVN-Mont-SemiBold.ttf"),
         ("Poppins", "Poppins-SemiBold", Path("C:/Windows/Fonts/Poppins-Regular.ttf"), Path("C:/Windows/Fonts/Poppins-SemiBold.ttf")),
         ("ArialVN", "ArialVN-Bold", Path("C:/Windows/Fonts/arial.ttf"), Path("C:/Windows/Fonts/arialbd.ttf")),
         ("NotoSans", "NotoSans-Bold", Path("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"), Path("/usr/share/fonts/truetype/noto/NotoSans-Bold.ttf")),
@@ -228,7 +263,7 @@ def _card(c: Canvas, x: float, top: float, width: float, height: float, *, fill=
 
 
 def _section(c: Canvas, title: str, y: float, note: str | None = None) -> float:
-    c.setFillColor(STRONG)
+    c.setFillColor(_TONE_TEXT.get())
     c.setFont(BOLD_FONT, 10.5)
     c.drawString(LEFT, y, title)
     if note:
@@ -239,19 +274,31 @@ def _section(c: Canvas, title: str, y: float, note: str | None = None) -> float:
 
 
 def _header(c: Canvas, doc: NutritionReportDocument, page: int) -> None:
-    c.setFillColor(CREAM)
+    tone = report_tone(doc)
+    c.setFillColor(tone["soft"])
     c.rect(0, 0, PAGE_W, PAGE_H, fill=1, stroke=0)
-    c.setFillColor(BRAND)
-    c.roundRect(LEFT, PAGE_H - 62, 26, 26, 8, fill=1, stroke=0)
-    c.setFillColor(WHITE)
-    c.setFont(BOLD_FONT, 14)
-    c.drawCentredString(LEFT + 13, PAGE_H - 54, "C")
+    c.setFillColor(tone["accent"])
+    c.rect(0, PAGE_H - 6, PAGE_W, 6, fill=1, stroke=0)
+    text_x = LEFT
+    if LOGO_PATH.exists():
+        # Horizontal Eden Nutrition lockup (frontend: npm run brand). Its PNG keeps the SVG's padding, so offset slightly.
+        c.drawImage(str(LOGO_PATH), LEFT - 3, PAGE_H - 66, width=LOGO_H * LOGO_RATIO, height=LOGO_H, mask="auto")
+        text_x = LEFT + LOGO_H * LOGO_RATIO + 8
+        c.setStrokeColor(LINE)
+        c.setLineWidth(0.8)
+        c.line(text_x - 2, PAGE_H - 60, text_x - 2, PAGE_H - 40)
+        text_x += 8
+    else:
+        c.setFillColor(STRONG)
+        c.setFont(BOLD_FONT, 12)
+        c.drawString(LEFT, PAGE_H - 50, "EDEN NUTRITION")
+        text_x = LEFT + pdfmetrics.stringWidth("EDEN NUTRITION", BOLD_FONT, 12) + 12
     c.setFillColor(STRONG)
     c.setFont(BOLD_FONT, 8.5)
-    c.drawString(LEFT + 34, PAGE_H - 46, "FRESH CITRUS AI WELLNESS")
+    c.drawString(text_x, PAGE_H - 46, "Báo cáo sinh tố cá nhân hóa")
     c.setFont(BODY_FONT, 7)
     c.setFillColor(MUTED)
-    c.drawString(LEFT + 34, PAGE_H - 57, "Báo cáo sinh tố cá nhân hóa")
+    c.drawString(text_x, PAGE_H - 57, "Sinh tố AI theo mùa")
     created = doc.created_at.astimezone(VIETNAM_TZ) if doc.created_at.tzinfo else doc.created_at.replace(tzinfo=timezone.utc).astimezone(VIETNAM_TZ)
     c.drawRightString(RIGHT, PAGE_H - 46, f"Ngày tạo: {created.strftime('%H:%M, %d/%m/%Y')}")
     c.drawRightString(RIGHT, PAGE_H - 57, f"Mã report: {doc.report_id}")
@@ -421,7 +468,7 @@ def _profile_chips(c: Canvas, doc: NutritionReportDocument, y: float) -> float:
     else:
         chips.append(("Không khai báo dị ứng", NEUTRAL_SOFT, MUTED))
     if profile.preferences:
-        chips.append(("Thích: " + ", ".join(profile.preferences[:3]), ORANGE_SOFT, ACTION))
+        chips.append(("Thích: " + ", ".join(profile.preferences[:3]), CARD, ACTION))
     if profile.dislikes:
         chips.append(("Không thích: " + ", ".join(profile.dislikes[:3]), NEUTRAL_SOFT, MUTED))
     c.setFont(BODY_FONT, 7)
@@ -437,6 +484,15 @@ def _profile_chips(c: Canvas, doc: NutritionReportDocument, y: float) -> float:
     return y - 22
 
 
+# Each score keeps its own colour on every smoothie tone (mirrors METRIC in report-summary.tsx). text ≥ 6:1 on white.
+METRIC = {
+    "fit": {"bar": HexColor("#FF8A3D"), "soft": HexColor("#FFF1E3"), "text": HexColor("#9A3D0B")},
+    "season": {"bar": HexColor("#8CC63F"), "soft": HexColor("#F4FAE1"), "text": HexColor("#3F6212")},
+    "safe": {"bar": HexColor("#38A3E0"), "soft": HexColor("#EAF5FC"), "text": HexColor("#0B5A85")},
+    "conflict": {"bar": HexColor("#F43F5E"), "soft": HexColor("#FFF0F3"), "text": HexColor("#BE123C")},
+}
+
+
 def _score_tiles(c: Canvas, doc: NutritionReportDocument, top: float) -> float:
     scores, allergen = doc.scores, doc.allergen_check
     if not scores and not allergen:
@@ -448,12 +504,12 @@ def _score_tiles(c: Canvas, doc: NutritionReportDocument, top: float) -> float:
     fit = scores.personal_fit if scores else None
     fit_lines = [f"{row.points:+d} {row.label}" for row in fit.breakdown[:3]] if fit and fit.breakdown else (
         ["Không có điểm nào bị trừ"] if fit else ["Chưa đủ dữ liệu"])
-    tiles.append(("Mức phù hợp với bạn", str(fit.value) if fit else "—", "/100" if fit else "", ACTION, fit_lines))
+    tiles.append(("Mức phù hợp với bạn", str(fit.value) if fit else "—", "/100" if fit else "", METRIC["fit"], fit_lines))
 
     seasonal = scores.seasonal if scores else None
     month = (scores.season_month if scores else None) or doc.created_at.month
     seasonal_note = [f"Trái cây đúng mùa tháng {month} thì điểm cao"] if seasonal is not None else ["Chưa có lịch mùa cho nguyên liệu này"]
-    tiles.append(("Điểm mùa vụ", str(seasonal) if seasonal is not None else "—", "/100" if seasonal is not None else "", GREEN_TEXT, seasonal_note))
+    tiles.append(("Điểm mùa vụ", str(seasonal) if seasonal is not None else "—", "/100" if seasonal is not None else "", METRIC["season"], seasonal_note))
 
     conflicts = allergen.conflicts if allergen else []
     if allergen and allergen.checked:
@@ -461,16 +517,27 @@ def _score_tiles(c: Canvas, doc: NutritionReportDocument, top: float) -> float:
         allergen_note += [f"Trùng: {', '.join(conflicts[:3])}"] if conflicts else [f"{allergen.checked_ingredients} nguyên liệu không trùng"]
     else:
         allergen_note = ["Bạn chưa khai báo dị ứng"]
-    tiles.append(("Dị ứng", str(len(conflicts)), " nguyên liệu trùng", CORAL_STRONG if conflicts else GREEN_TEXT, allergen_note))
+    tiles.append(("Dị ứng", str(len(conflicts)), " nguyên liệu trùng", METRIC["conflict"] if conflicts else METRIC["safe"], allergen_note))
 
-    for index, (title, value, suffix, color, notes) in enumerate(tiles):
+    for index, (title, value, suffix, metric, notes) in enumerate(tiles):
         x = LEFT + index * (width + gap)
         _card(c, x, top, width, height, fill=CARD)
-        c.setFont(BODY_FONT, 7.5)
-        c.setFillColor(MUTED)
-        c.drawString(x + 10, top - 15, title)
+        c.saveState()  # coloured top edge, clipped to the card's rounded corners
+        clip = c.beginPath()
+        clip.roundRect(x, top - height, width, height, 10)
+        c.clipPath(clip, stroke=0, fill=0)
+        c.setFillColor(metric["bar"])
+        c.rect(x, top - 3.5, width, 3.5, fill=1, stroke=0)
+        c.restoreState()
+        c.setFillColor(metric["soft"])
+        c.roundRect(x + 10, top - 20, 9, 9, 2.5, fill=1, stroke=0)
+        c.setFillColor(metric["bar"])
+        c.circle(x + 14.5, top - 15.5, 2, fill=1, stroke=0)
+        c.setFont(BOLD_FONT, 7.5)
+        c.setFillColor(metric["text"])
+        c.drawString(x + 24, top - 18, title)
         c.setFont(BOLD_FONT, 22)
-        c.setFillColor(color)
+        c.setFillColor(metric["text"])
         c.drawString(x + 10, top - 40, value)
         c.setFont(BODY_FONT, 8)
         c.setFillColor(MUTED)
@@ -490,7 +557,7 @@ def _ingredient_table(c: Canvas, doc: NutritionReportDocument, y: float) -> floa
     kcal_by = {row.ingredient_id: row.nutrition.calories for row in doc.ingredient_nutrition}
     kcal_by.update({row.name: row.nutrition.calories for row in doc.ingredient_nutrition})
     cols = {"name": LEFT + 8, "amount": LEFT + 250, "kcal": LEFT + 305, "season": LEFT + 322}
-    c.setFillColor(ORANGE_SOFT)
+    c.setFillColor(CARD)
     c.roundRect(LEFT, y - 6, CONTENT_W, 17, 6, fill=1, stroke=0)
     c.setFont(BOLD_FONT, 7)
     c.setFillColor(ACTION)
@@ -498,12 +565,17 @@ def _ingredient_table(c: Canvas, doc: NutritionReportDocument, y: float) -> floa
     c.drawRightString(cols["amount"], y, "Định lượng")
     c.drawRightString(cols["kcal"], y, "kcal/ly")
     c.drawString(cols["season"], y, "Mùa vụ & ghi chú")
-    y -= 19
+    y -= 22
+    tone = report_tone(doc)
+    urls = list(dict.fromkeys(item.image_url for item in doc.ingredients[:8] if item.image_url))
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        icons = dict(zip(urls, pool.map(_load_photo, urls)))
     for ingredient in doc.ingredients[:8]:
         kcal = kcal_by.get(ingredient.ingredient_id, kcal_by.get(ingredient.name))
+        _ingredient_icon(c, ingredient.name, icons.get(ingredient.image_url or ""), cols["name"] + ICON_D / 2, y + 2.5, tone)
         c.setFont(BOLD_FONT, 8)
         c.setFillColor(STRONG)
-        c.drawString(cols["name"], y, _fit(ingredient.name, BOLD_FONT, 8, 175))
+        c.drawString(cols["name"] + ICON_D + 6, y, _fit(ingredient.name, BOLD_FONT, 8, 175 - ICON_D - 6))
         c.setFont(BODY_FONT, 8)
         c.setFillColor(INK)
         c.drawRightString(cols["amount"], y, f"{_fmt(ingredient.amount)} {ingredient.unit}")
@@ -512,11 +584,11 @@ def _ingredient_table(c: Canvas, doc: NutritionReportDocument, y: float) -> floa
         label, fill, color = SEASON_STYLE.get(status, SEASON_STYLE["unknown"])
         x = cols["season"] + _pill(c, cols["season"], y - 3.5, label, fill, color, size=6.4, height=12) + 4
         if ingredient.substitution_for:
-            _pill(c, x, y - 3.5, f"Thay {ingredient.substitution_for}", ORANGE_SOFT, ACTION, size=6.4, height=12)
+            _pill(c, x, y - 3.5, f"Thay {ingredient.substitution_for}", CARD, ACTION, size=6.4, height=12)
         c.setStrokeColor(LINE)
         c.setLineWidth(0.6)
-        c.line(LEFT, y - 7, RIGHT, y - 7)
-        y -= 17
+        c.line(LEFT, y - 9.5, RIGHT, y - 9.5)
+        y -= 22
     c.setFont(BOLD_FONT, 7.5)
     c.setFillColor(MUTED)
     c.drawString(cols["name"], y, "Tổng 1 ly")
@@ -537,7 +609,7 @@ def _prep_steps(c: Canvas, doc: NutritionReportDocument, y: float) -> float:
         row, col = divmod(index, columns)
         x, top = LEFT + col * (width + gap), y - row * (height + gap)
         _card(c, x, top, width, height, radius=8)
-        c.setFillColor(ORANGE_SOFT)
+        c.setFillColor(report_tone(doc)["soft"])
         c.roundRect(x + 8, top - 30, 22, 22, 6, fill=1, stroke=0)
         _step_icon(c, step.kind, x + 12, top - 26)
         _pill(c, x + 4, top - 12, f"B{index + 1}", ACTION, WHITE, size=5.8, height=9)
@@ -583,15 +655,129 @@ def _usage_and_safety(c: Canvas, doc: NutritionReportDocument, y: float) -> None
         c.drawRightString(RIGHT - 12, top - height + 6, f"+{len(items) - drawn} lưu ý khác xem trong ứng dụng")
 
 
+# ------------------------------------------------------------------ ingredient photos (same pictures as the web cover)
+
+PHOTO_MAX_BYTES = 4 * 1024 * 1024
+PHOTO_TIMEOUT = 6.0
+PHOTO_D, PHOTO_OVERLAP, PHOTO_MAX = 50.0, 12.0, 4
+
+
+def _photo_host_allowed(url: str) -> bool:
+    """Only fetch from the image hosts the ingredient catalogue uses (Wikimedia, our Supabase storage)."""
+    parsed = urlparse(url)
+    if parsed.scheme != "https" or not parsed.hostname:
+        return False
+    host = parsed.hostname.lower()
+    allowed = {"wikimedia.org"}
+    supabase = urlparse(os.getenv("SUPABASE_URL", "")).hostname
+    if supabase:
+        allowed.add(supabase.lower())
+    return any(host == item or host.endswith("." + item) for item in allowed)
+
+
+@lru_cache(maxsize=256)
+def _load_photo(url: str) -> ImageReader | None:
+    """Download, centre-crop to a square and shrink. Any failure just means no photo for that ingredient."""
+    if not _photo_host_allowed(url):
+        return None
+    try:
+        with httpx.stream("GET", url, timeout=PHOTO_TIMEOUT, follow_redirects=True,
+                          headers={"User-Agent": "EdenNutritionReport/1.0 (PDF report renderer)"}) as response:
+            response.raise_for_status()
+            if not response.headers.get("content-type", "").startswith("image/"):
+                return None
+            data = b""
+            for chunk in response.iter_bytes():
+                data += chunk
+                if len(data) > PHOTO_MAX_BYTES:
+                    return None
+        image = Image.open(io.BytesIO(data))
+        image.thumbnail((1200, 1200))
+        image = image.convert("RGB")
+        side = min(image.size)
+        left, top = (image.width - side) // 2, (image.height - side) // 2
+        image = image.crop((left, top, left + side, top + side)).resize((240, 240), Image.LANCZOS)
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG", quality=85)
+        buffer.seek(0)
+        return ImageReader(buffer)
+    except Exception as exc:  # network, HTTP or decoding errors
+        logger.info("PDF ingredient photo skipped (%s): %s", url, exc)
+        return None
+
+
+def _ingredient_photos(doc: NutritionReportDocument) -> list[ImageReader]:
+    urls = list(dict.fromkeys(item.image_url for item in doc.ingredients if item.image_url))[: PHOTO_MAX + 2]
+    if not urls:
+        return []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        photos = list(pool.map(_load_photo, urls))
+    return [photo for photo in photos if photo is not None][:PHOTO_MAX]
+
+
+def _photo_row_width(count: int) -> float:
+    return PHOTO_D + (count - 1) * (PHOTO_D - PHOTO_OVERLAP) if count else 0.0
+
+
+def _draw_photo_row(c: Canvas, photos: list[ImageReader], right: float, top: float, ring) -> None:
+    x = right - _photo_row_width(len(photos))
+    r = PHOTO_D / 2
+    for photo in photos:
+        cx, cy = x + r, top - r
+        c.saveState()
+        path = c.beginPath()
+        path.circle(cx, cy, r)
+        c.clipPath(path, stroke=0, fill=0)
+        c.drawImage(photo, x, top - PHOTO_D, width=PHOTO_D, height=PHOTO_D)
+        c.restoreState()
+        c.setStrokeColor(WHITE)
+        c.setLineWidth(2.2)
+        c.circle(cx, cy, r, stroke=1, fill=0)
+        c.setStrokeColor(ring)
+        c.setLineWidth(0.6)
+        c.circle(cx, cy, r + 1.4, stroke=1, fill=0)
+        x += PHOTO_D - PHOTO_OVERLAP
+
+
+ICON_D = 17.0
+
+
+def _ingredient_icon(c: Canvas, name: str, photo: ImageReader | None, cx: float, cy: float, tone: dict[str, Any]) -> None:
+    """Round photo of the ingredient, or its initial on the tone tint when there is no usable photo."""
+    r = ICON_D / 2
+    if photo is not None:
+        c.saveState()
+        path = c.beginPath()
+        path.circle(cx, cy, r)
+        c.clipPath(path, stroke=0, fill=0)
+        c.drawImage(photo, cx - r, cy - r, width=ICON_D, height=ICON_D)
+        c.restoreState()
+    else:
+        c.setFillColor(tone["soft"])
+        c.circle(cx, cy, r, stroke=0, fill=1)
+        c.setFillColor(tone["text"])
+        c.setFont(BOLD_FONT, 8)
+        c.drawCentredString(cx, cy - 2.8, (name.strip()[:1] or "?").upper())
+    c.setStrokeColor(tone["line"])
+    c.setLineWidth(0.7)
+    c.circle(cx, cy, r, stroke=1, fill=0)
+
+
 def _page_one(c: Canvas, doc: NutritionReportDocument) -> None:
     _header(c, doc, 1)
+    photos = _ingredient_photos(doc)
+    title_w = CONTENT_W - (_photo_row_width(len(photos)) + 14 if photos else 0)
+    if photos:
+        _draw_photo_row(c, photos, RIGHT, PAGE_H - 78, report_tone(doc)["line"])
     y = PAGE_H - 96
-    c.setFillColor(STRONG)
+    c.setFillColor(_TONE_TEXT.get())
     c.setFont(BOLD_FONT, 20)
-    for line in _wrap(doc.title, BOLD_FONT, 20, CONTENT_W, 2):
+    for line in _wrap(doc.title, BOLD_FONT, 20, title_w, 2):
         c.drawString(LEFT, y, line)
         y -= 24
-    y = _text(c, _meta_line(doc), LEFT, y + 4, CONTENT_W, size=8, color=MUTED, max_lines=2) - 10
+    y = _text(c, _meta_line(doc), LEFT, y + 4, title_w, size=8, color=MUTED, max_lines=2) - 10
+    if photos:
+        y = min(y, PAGE_H - 78 - PHOTO_D - 12)
     x = LEFT
     if not doc.verdict:  # reports made before verdicts existed
         passed = doc.decision == "pass"
@@ -601,7 +787,7 @@ def _page_one(c: Canvas, doc: NutritionReportDocument) -> None:
     if any(item.season and item.season.status == "in_season" for item in doc.ingredients):
         x += _pill(c, x, y, f"Đang vào mùa: Tháng {month}", GREEN_SOFT, GREEN_TEXT) + 5
     if doc.prep_minutes:
-        _pill(c, x, y, f"Chuẩn bị ~{doc.prep_minutes} phút", ORANGE_SOFT, ACTION)
+        _pill(c, x, y, f"Chuẩn bị ~{doc.prep_minutes} phút", CARD, ACTION)
     y -= 10 if x == LEFT and not doc.prep_minutes else 22
     y = _verdict_banner(c, doc, y + 6)
     y = _profile_chips(c, doc, y)
@@ -700,7 +886,7 @@ def _season_calendar(c: Canvas, doc: NutritionReportDocument, y: float) -> float
     cell = (CONTENT_W - name_w) / 12
     current_x = LEFT + name_w + (month - 1) * cell
     height = 14 + len(rows) * 15
-    c.setFillColor(ORANGE_SOFT)
+    c.setFillColor(CARD)
     c.roundRect(current_x + 2, y - height + 8, cell - 4, height, 5, fill=1, stroke=0)
     c.setFont(BOLD_FONT, 6.6)
     for index in range(12):
@@ -805,7 +991,7 @@ def _page_two(c: Canvas, doc: NutritionReportDocument) -> None:
     _header(c, doc, 2)
     y = PAGE_H - 96
     c.setFont(BOLD_FONT, 18)
-    c.setFillColor(STRONG)
+    c.setFillColor(_TONE_TEXT.get())
     c.drawString(LEFT, y, "Phân tích cho riêng bạn")
     y = _text(c, doc.summary, LEFT, y - 17, CONTENT_W, size=7.8, color=MUTED, leading=10.4, max_lines=5) - 8
     if doc.verdict:
@@ -828,10 +1014,14 @@ def render_report_pdf(document: NutritionReportDocument, output_path: Path) -> P
     canvas.setAuthor("Eden Nutrition")
     canvas.setSubject(f"Báo cáo dinh dưỡng {document.report_id}")
     canvas.setKeywords("sinh tố, dinh dưỡng, trái cây Việt, Eden Nutrition")
-    _page_one(canvas, document)
-    canvas.showPage()
-    _page_two(canvas, document)
-    canvas.save()
+    token = _TONE_TEXT.set(report_tone(document)["text"])
+    try:
+        _page_one(canvas, document)
+        canvas.showPage()
+        _page_two(canvas, document)
+        canvas.save()
+    finally:
+        _TONE_TEXT.reset(token)
     payload = output_path.read_bytes()
     return PdfArtifact(
         path=str(output_path.resolve()),

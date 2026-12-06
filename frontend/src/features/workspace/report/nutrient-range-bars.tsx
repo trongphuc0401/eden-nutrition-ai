@@ -21,9 +21,9 @@ function axisMax(row: NutrientRow) {
 
 export function NutrientRangeBars({ rows }: { rows: NutrientRow[] }) {
   return (
-    <section aria-labelledby="nutrient-ranges" className="rounded-xl border border-line p-4 sm:p-5">
+    <section aria-labelledby="nutrient-ranges" className="rounded-xl border border-[var(--tone-line)] bg-card p-4 sm:p-5">
       <div className="flex flex-wrap items-end justify-between gap-2 border-b border-line pb-3">
-        <h3 id="nutrient-ranges" className="font-semibold text-strong">Trong 1 ly có gì?</h3>
+        <h3 id="nutrient-ranges" className="font-semibold text-[var(--tone-text)]">Trong 1 ly có gì?</h3>
         <p className="flex items-center gap-3 text-xs text-muted">
           <span className="flex items-center gap-1.5"><span className="h-2.5 w-6 rounded-full border border-green-line bg-green-soft" aria-hidden />Mức nên có</span>
           <span className="flex items-center gap-1.5"><span className="size-2.5 rounded-full bg-strong" aria-hidden />Ly này</span>

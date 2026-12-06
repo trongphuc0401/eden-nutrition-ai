@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "brand": "node scripts/generate-brand.mjs"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.1.1",

@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 import json
+import re
+from typing import Any
+import unicodedata
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
@@ -92,19 +96,59 @@ async def report_events(report_id: str, after: int = 0, user: dict = CurrentUser
     return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
 
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def _report_date_suffix(value: Any) -> str:
+    dt: datetime | None = None
+    if isinstance(value, datetime):
+        dt = value
+    elif isinstance(value, str) and value.strip():
+        try:
+            dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        except ValueError:
+            return ""
+    if dt is None:
+        return ""
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(VN_TZ)
+    return dt.strftime("%Y-%m-%d")
+
+
+def _pdf_download_filename(job: dict[str, Any], report_id: str) -> str:
+    """Build a readable, ASCII-safe PDF filename from the recipe title and report date."""
+    report = job.get("report") or {}
+    title = str(report.get("title") or "").strip()
+    normalized = unicodedata.normalize("NFD", title.replace("đ", "d").replace("Đ", "D"))
+    ascii_title = "".join(char for char in normalized if unicodedata.category(char) != "Mn")
+    words = [word for word in re.split(r"[^A-Za-z0-9]+", ascii_title) if word]
+    parts: list[str] = []
+    length = 0
+    for word in words:
+        added = len(word) + (1 if parts else 0)
+        if parts and length + added > 60:
+            break
+        parts.append(word[:60] if not parts else word)
+        length += added
+    stem = "-".join(parts) or f"Eden-Nutrition-{report_id}"
+    date_part = _report_date_suffix(report.get("created_at") or job.get("updated_at"))
+    return f"{stem}-{date_part}.pdf" if date_part else f"{stem}.pdf"
+
+
 @router.get("/{report_id}/pdf", response_model=None)
 def download_pdf(report_id: str, user: dict = CurrentUser) -> FileResponse | RedirectResponse:
     job = _require(report_id, user)
     if job["status"] not in {"completed", "review"} or not job.get("pdf_path"):
         raise HTTPException(status_code=409, detail="PDF chưa sẵn sàng")
     key = job["pdf_path"]
+    filename = _pdf_download_filename(job, report_id)
     if pdf_storage.is_remote(key):
         try:
             # short-lived signed URL: the file never passes through this instance
-            return RedirectResponse(pdf_storage.signed_url(key, f"{report_id}.pdf"), status_code=307)
+            return RedirectResponse(pdf_storage.signed_url(key, filename), status_code=307)
         except PdfStorageError as error:
             raise HTTPException(status_code=503, detail=str(error)) from error
     path = pdf_storage.local_path(key)
     if path is None:
         raise HTTPException(status_code=410, detail="File PDF không còn tồn tại")
-    return FileResponse(path, media_type="application/pdf", filename=f"{report_id}.pdf")
+    return FileResponse(path, media_type="application/pdf", filename=filename)

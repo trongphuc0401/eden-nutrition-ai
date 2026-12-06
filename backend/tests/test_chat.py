@@ -39,6 +39,7 @@ def turn(client: TestClient, message: str, thread_id: str | None = None, profile
         "text": "".join(data["text"] for name, data in events if name == "delta"),
         "cards": [card for name, data in events if name == "cards" for card in data["cards"]],
         "actions": [action for name, data in events if name == "actions" for action in data["actions"]],
+        "gallery": next((data for name, data in events if name == "gallery"), None),
         "done": next((data for name, data in events if name == "done"), None),
         "error": next((data for name, data in events if name == "error"), None),
     }
@@ -326,3 +327,74 @@ def test_discover_and_general_questions_do_not_misroute_to_greeting_or_recipe(cl
     assert general_q["done"]["intent"] in {"general", "suitability"}
     assert "Chào bạn! Mình là trợ lý" not in general_q["text"]
     assert "kcal/ngày" in general_q["text"]
+
+
+# --- ingredient photos -------------------------------------------------------------------------------------------
+
+CAM_PHOTO = "https://upload.wikimedia.org/wikipedia/commons/thumb/cam.jpg/500px-cam.jpg"
+
+
+@pytest.fixture
+def photos(monkeypatch: pytest.MonkeyPatch):
+    """Link photos to ingredients the way the database does; the bundled JSON seeds carry none."""
+    from app.services.chat import tools
+
+    overrides: dict[str, dict] = {}
+    real = tools.load_ingredient_index
+
+    def index() -> dict:
+        return {key: {**item, **overrides.get(item["ingredient_id"], {})} for key, item in real().items()}
+
+    monkeypatch.setattr(tools, "load_ingredient_index", index)
+    return overrides
+
+
+def test_gallery_is_sent_before_the_answer_text_and_kept_in_history(client, photos) -> None:
+    photos["cam"] = {"image_url": CAM_PHOTO, "image_status": "auto", "image_license": "CC BY-SA 4.0", "image_author": "Ivar"}
+    result = turn(client, "Tìm hiểu dinh dưỡng của cam")
+    assert result["events"].index("gallery") < result["events"].index("delta")
+    assert result["gallery"]["type"] == "gallery"
+    [item] = result["gallery"]["items"]
+    assert item["ingredient_id"] == "cam" and item["image"] == {"url": CAM_PHOTO, "license": "CC BY-SA 4.0", "author": "Ivar"}
+    stored = client.get(f"/v1/chat/threads/{result['thread_id']}").json()["messages"][-1]
+    assert stored["metadata"]["gallery"] == result["gallery"]
+    # the nutrition table is unchanged and still the first card
+    assert result["cards"][0]["type"] == "nutrition"
+
+
+def test_gallery_keeps_answer_order_and_marks_ingredients_without_photo(client, photos) -> None:
+    photos["cam"] = {"image_url": CAM_PHOTO, "image_status": "verified"}
+    result = turn(client, "So sánh cam và bưởi")
+    items = result["gallery"]["items"]
+    assert [item["ingredient_id"] for item in items] == ["cam", "buoi"]
+    assert items[0]["image"]["url"] == CAM_PHOTO and items[1]["image"] is None
+
+
+@pytest.mark.parametrize("override", [
+    {"image_url": CAM_PHOTO, "image_status": "rejected"},
+    {"image_url": CAM_PHOTO, "image_status": "missing"},
+    {"image_url": "http://example.com/cam.jpg", "image_status": "auto"},  # never mixed content
+    {"image_url": "javascript:alert(1)", "image_status": "auto"},
+    {"image_url": None, "image_status": "auto"},
+])
+def test_no_gallery_without_a_usable_photo(client, photos, override) -> None:
+    photos["cam"] = override
+    result = turn(client, "Tìm hiểu dinh dưỡng của cam")
+    assert result["gallery"] is None and "gallery" not in result["events"]
+    assert result["cards"][0]["rows"][0]["ingredient_id"] == "cam"
+
+
+def test_no_gallery_for_turns_not_about_ingredients(client, photos) -> None:
+    photos["cam"] = {"image_url": CAM_PHOTO, "image_status": "auto"}
+    assert turn(client, "xin chào")["gallery"] is None
+
+
+def test_gallery_is_capped() -> None:
+    from app.services.chat.tools import GALLERY_LIMIT, gallery_card
+
+    index = load_ingredient_index()
+    ids = [key for key, item in index.items() if key == item["ingredient_id"]][:GALLERY_LIMIT + 4]
+    with patch("app.services.chat.tools.load_ingredient_index",
+               return_value={key: {**item, "image_url": CAM_PHOTO, "image_status": "auto"} for key, item in index.items()}):
+        card = gallery_card(ids)
+    assert card is not None and len(card["items"]) == GALLERY_LIMIT

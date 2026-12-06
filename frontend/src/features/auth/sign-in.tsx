@@ -288,9 +288,9 @@ export function SignIn({
         </div>
         <div className="relative hidden min-h-72 overflow-hidden bg-orange-soft md:flex md:flex-col md:justify-end" aria-hidden="true">
           <ContentImage name="signInHero" priority sizes="(min-width: 768px) 45vw, 100vw" className="absolute inset-0 size-full object-cover object-top" />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-[#fff3e8] via-[#fff3e8]/80 to-transparent" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-orange-soft via-orange-soft/80 to-transparent" />
           <div className="relative z-10 m-8 rounded-card border border-white/90 bg-white/92 p-5 shadow-card backdrop-blur-sm">
-            <span className="grid size-11 place-items-center rounded-2xl bg-orange-soft text-brand"><Icon name="leaf" className="size-5" /></span>
+            <span className="grid size-11 place-items-center rounded-2xl bg-orange-soft text-green-text"><Icon name="leaf" className="size-5" /></span>
             <p className="mt-3 text-lg font-semibold text-strong">Nguyên liệu bạn chọn</p>
             <p className="mt-1.5 text-sm leading-6 text-muted">Rõ nguồn gốc, rõ ngữ cảnh và luôn có quyền điều chỉnh trước khi tạo.</p>
           </div>

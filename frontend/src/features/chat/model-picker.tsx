@@ -16,6 +16,8 @@ type Props = {
   placement?: "up" | "down";
   /** full-width bordered trigger for panel sidebars */
   fullWidth?: boolean;
+  /** horizontal alignment of the dropdown menu when not fullWidth */
+  align?: "left" | "right" | "center";
   /** override notice shown when AI mode is off */
   inactiveMessage?: string;
 };
@@ -27,7 +29,7 @@ function modelBadge(item: ChatModel): { text: string; className: string } {
 }
 
 /** Model dropdown beside the chat input or inside the report context panel. */
-export function ModelPicker({ models, value, onChange, disabled, aiEnabled, placement = "up", fullWidth = false, inactiveMessage }: Props) {
+export function ModelPicker({ models, value, onChange, disabled, aiEnabled, placement = "up", fullWidth = false, align = "right", inactiveMessage }: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -62,9 +64,10 @@ export function ModelPicker({ models, value, onChange, disabled, aiEnabled, plac
   if (!current) return null;
   const badge = modelBadge(current);
   const menuPosition = placement === "down" ? "top-full mt-2" : "bottom-full mb-2";
+  const menuAlign = fullWidth ? "left-0 w-full" : align === "center" ? "left-1/2 -translate-x-1/2 w-72 max-w-[calc(100vw-2rem)]" : align === "left" ? "left-0 w-76 max-w-[calc(100vw-2rem)]" : "right-0 w-76 max-w-[calc(100vw-2rem)]";
 
   return (
-    <div ref={rootRef} className={`relative ${fullWidth ? "w-full" : "ml-auto"}`}>
+    <div ref={rootRef} className={`relative ${fullWidth ? "w-full" : align === "center" ? "" : "ml-auto"}`}>
       <button
         ref={buttonRef}
         type="button"
@@ -89,7 +92,7 @@ export function ModelPicker({ models, value, onChange, disabled, aiEnabled, plac
       </button>
       {open && (
         <div role="menu" aria-label="Chọn model AI" onKeyDown={menuKeys}
-          className={`absolute right-0 z-50 rounded-2xl border border-line bg-card p-1.5 shadow-card ${menuPosition} ${fullWidth ? "left-0 w-full" : "w-76 max-w-[calc(100vw-2rem)]"}`}>
+          className={`absolute z-50 rounded-2xl border border-line bg-card p-1.5 shadow-card ${menuPosition} ${menuAlign}`}>
           {models.map((item, index) => {
             const selected = item.id === current.id;
             const prev = index > 0 ? models[index - 1] : null;

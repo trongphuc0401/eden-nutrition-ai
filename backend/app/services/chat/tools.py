@@ -146,6 +146,41 @@ def ingredient_facts(item: dict[str, Any], profile: dict[str, Any] | None = None
     }
 
 
+SHOWABLE_IMAGE_STATUSES = {"auto", "verified"}
+GALLERY_LIMIT = 6
+
+
+def ingredient_image(item: dict[str, Any]) -> dict[str, Any] | None:
+    """The photo linked to an ingredient in the reference data, or None when it is missing or was rejected.
+
+    Images are never searched or invented at answer time: the chat only shows the photo the data team linked to
+    the same ingredient id the facts came from, so a "mận" answer can never show a different fruit.
+    """
+    url = (item.get("image_url") or "").strip()
+    if not url or (item.get("image_status") or "missing") not in SHOWABLE_IMAGE_STATUSES:
+        return None
+    if not (url.startswith("https://") or url.startswith("/images/")):
+        return None
+    return {"url": url, "license": item.get("image_license") or None, "author": item.get("image_author") or None}
+
+
+def gallery_card(ingredient_ids: list[str], limit: int = GALLERY_LIMIT) -> dict[str, Any] | None:
+    """Photo strip for the ingredients an answer talks about, in answer order; None when none of them has a photo."""
+    items = _canonical()
+    entries = []
+    for ingredient_id in dict.fromkeys(ingredient_ids):
+        item = items.get(ingredient_id)
+        if not item:
+            continue
+        entries.append({"ingredient_id": ingredient_id, "name": item["name"], "category": item.get("category", "fruit"),
+                        "color_group": item.get("color_group"), "image": ingredient_image(item)})
+        if len(entries) >= limit:
+            break
+    if not any(entry["image"] for entry in entries):
+        return None
+    return {"type": "gallery", "items": entries}
+
+
 def profile_check(items: list[dict[str, Any]], profile: dict[str, Any]) -> dict[str, Any]:
     """What the user's profile says about these ingredients: allergy / dislike blocks and clinical warnings."""
     blocked = blocked_ingredient_ids(profile)

@@ -23,7 +23,7 @@ export function Processing({ current, hometown, onStop }: { current: number; hom
             const done = index < current, now = index === current;
             return (
               <li key={title} className="flex gap-3" aria-current={now ? "step" : undefined}>
-                <span className={`grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold ${done ? "bg-green-text text-white" : now ? "bg-brand text-white" : "border-2 border-line bg-card text-subtle"}`}>
+                <span className={`grid size-6 shrink-0 place-items-center rounded-full text-xs font-semibold ${done ? "bg-green-text text-white" : now ? "bg-brand text-strong" : "border-2 border-line bg-card text-subtle"}`}>
                   {done ? <Icon name="check" className="size-3.5" /> : index + 1}
                 </span>
                 <span className={index > current ? "opacity-60" : ""}>
