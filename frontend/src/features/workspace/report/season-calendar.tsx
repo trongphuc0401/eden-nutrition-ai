@@ -1,4 +1,5 @@
 import { Badge, type BadgeTone } from "@/components/ui/badge";
+import { IngredientAvatar } from "../ingredient-avatar";
 import { seasonLabel, type ReportDetail, type SeasonStatus } from "@/lib/report-detail";
 
 const MONTHS = Array.from({ length: 12 }, (_, i) => i + 1);
@@ -15,8 +16,8 @@ export function SeasonCalendar({ detail }: { detail: ReportDetail }) {
   const rows = detail.ingredients.filter((item) => item.season.months.length > 0);
   if (!rows.length) return null;
   return (
-    <section aria-labelledby="season-calendar" className="rounded-xl border border-line p-4 sm:p-5">
-      <h3 id="season-calendar" className="font-semibold text-strong">Lịch mùa vụ nguyên liệu tươi</h3>
+    <section aria-labelledby="season-calendar" className="rounded-xl border border-[var(--tone-line)] bg-card p-4 sm:p-5">
+      <h3 id="season-calendar" className="font-semibold text-[var(--tone-text)]">Lịch mùa vụ nguyên liệu tươi</h3>
       <p className="mt-1 text-xs text-muted">Tháng hiện tại (tháng {detail.month}) được đánh dấu màu cam.</p>
       <div className="mt-4 overflow-x-auto">
         <table className="w-full min-w-[30rem] border-separate border-spacing-y-1.5 text-sm">
@@ -59,8 +60,8 @@ export function SeasonCalendar({ detail }: { detail: ReportDetail }) {
 
 export function IngredientSeasonTable({ detail }: { detail: ReportDetail }) {
   return (
-    <section aria-labelledby="ingredient-table" className="rounded-xl border border-line p-4 sm:p-5">
-      <h3 id="ingredient-table" className="font-semibold text-strong">Nguyên liệu & mùa vụ</h3>
+    <section aria-labelledby="ingredient-table" className="rounded-xl border border-[var(--tone-line)] bg-card p-4 sm:p-5">
+      <h3 id="ingredient-table" className="font-semibold text-[var(--tone-text)]">Nguyên liệu & mùa vụ</h3>
       <div className="mt-3 overflow-x-auto">
         <table className="w-full min-w-[28rem] text-sm">
           <thead>
@@ -74,7 +75,12 @@ export function IngredientSeasonTable({ detail }: { detail: ReportDetail }) {
           <tbody>
             {detail.ingredients.map((item) => (
               <tr key={item.name} className="border-b border-line last:border-0">
-                <td className="py-2.5 font-medium text-strong">{item.name}</td>
+                <td className="py-2.5 font-medium text-strong">
+                  <span className="flex items-center gap-2.5">
+                    <IngredientAvatar size="row" ingredient={{ id: item.name, name: item.name, kind: "fruit", image_url: item.imageUrl, color_group: item.colorGroup }} />
+                    {item.name}
+                  </span>
+                </td>
                 <td className="py-2.5 text-right tabular-nums">{format(item.amount)} {item.unit}</td>
                 <td className="py-2.5 text-right tabular-nums">{item.kcal ?? "—"}</td>
                 <td className="py-2.5 pl-4">

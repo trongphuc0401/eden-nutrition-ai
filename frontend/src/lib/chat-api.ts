@@ -8,6 +8,10 @@ export type NutritionRow = {
   in_season_now: boolean | null; allergens: string[]; source: string; verified: boolean;
 };
 export type ChatCard = { type: "nutrition"; basis: string; rows: NutritionRow[] };
+/** Photo linked to an ingredient in the reference data; credit is shown because most come from Wikimedia Commons. */
+export type GalleryImage = { url: string; license: string | null; author: string | null };
+export type GalleryItem = { ingredient_id: string; name: string; category: string; color_group: string | null; image: GalleryImage | null };
+export type ChatGallery = { type: "gallery"; items: GalleryItem[] };
 export type ChatAction =
   | { type: "create_report"; label: string; ingredient_ids: string[]; prompt: string }
   | { type: "prompt"; label: string; prompt: string }
@@ -16,6 +20,7 @@ export type ChatAction =
 export type ChatEvent =
   | { event: "thread"; data: { thread_id: string } }
   | { event: "status"; data: { step: string; text: string } }
+  | { event: "gallery"; data: ChatGallery }
   | { event: "delta"; data: { text: string } }
   | { event: "cards"; data: { cards: ChatCard[] } }
   | { event: "actions"; data: { actions: ChatAction[] } }
@@ -24,7 +29,7 @@ export type ChatEvent =
 
 export type StoredMessage = {
   id: number; role: "user" | "assistant"; content: string; intent: string | null;
-  metadata: { cards?: ChatCard[]; actions?: ChatAction[]; data_source?: string; dataset_version?: string | null };
+  metadata: { cards?: ChatCard[]; actions?: ChatAction[]; gallery?: ChatGallery | null; data_source?: string; dataset_version?: string | null };
 };
 
 type SendInput = { message: string; threadId: string | null; profile: Profile; selectedIds: string[]; model?: string | null };

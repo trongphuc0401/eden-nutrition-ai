@@ -8,6 +8,7 @@ import type { Report } from "@/lib/types";
 import { IngredientAvatar } from "./ingredient-avatar";
 import { NutrientRangeBars } from "./report/nutrient-range-bars";
 import { ReportCover } from "./report/report-cover";
+import { reportTone, toneStyle } from "./report/report-tone";
 import { VerdictCard, verdictTone } from "./report/verdict-card";
 import { PrepSteps, ProfileChips, ScoreTiles, TrustFooter } from "./report/report-summary";
 import { IngredientSeasonTable, SeasonCalendar } from "./report/season-calendar";
@@ -34,10 +35,10 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
   };
 
   return (
-    <article className="overflow-hidden rounded-card border border-line bg-card shadow-card" aria-labelledby={`report-${report.id}`}>
+    <article style={toneStyle(reportTone(report))} className="overflow-hidden rounded-card border border-[var(--tone-line)] bg-[var(--tone-soft)] shadow-card" aria-labelledby={`report-${report.id}`}>
       <ReportCover report={report} />
       <div className="p-4 sm:p-6">
-        <header className="flex flex-col gap-4 border-b border-line pb-5 sm:flex-row sm:items-start sm:justify-between">
+        <header className="flex flex-col gap-4 border-b border-[var(--tone-line)] pb-5 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
             <span className="flex flex-wrap gap-2">
               {detail?.verdict
@@ -45,7 +46,7 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
                 : <Badge tone={report.decision === "pass" ? "good" : "warn"}>{report.decision === "pass" ? "Đã đạt kiểm tra" : "Cần xem xét"}</Badge>}
               {detail && inSeason && <Badge tone="good"><Icon name="leaf" className="size-3.5" />Đang vào mùa: Tháng {detail.month}</Badge>}
             </span>
-            <h2 id={`report-${report.id}`} className="mt-3 text-2xl font-semibold text-strong">{report.name}</h2>
+            <h2 id={`report-${report.id}`} className="mt-3 text-2xl font-semibold text-[var(--tone-text)]">{report.name}</h2>
             <p className="mt-1 text-sm text-muted">
               {detail?.servingMl ? `≈ ${detail.servingMl} ml · ` : ""}{detail?.servings ?? 1} khẩu phần{detail?.mealContext ? ` · ${detail.mealContext.toLowerCase()}` : ""} · {report.createdAt} · Phiên bản {report.version}{report.aiModel && report.aiModel !== "deterministic-test-proposal" ? ` · Model ${report.aiModel}` : ""}
             </p>
@@ -57,11 +58,11 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
           </div>
         </header>
 
-        <div className="mt-5 flex gap-2 border-b border-line" role="tablist" aria-label="Nội dung báo cáo">
+        <div className="mt-5 flex gap-2 border-b border-[var(--tone-line)]" role="tablist" aria-label="Nội dung báo cáo">
           {TABS.map((item) => (
             <button key={item.id} ref={(node) => { tabRefs.current[item.id] = node; }} role="tab" id={`tab-${report.id}-${item.id}`} aria-controls={`panel-${report.id}-${item.id}`}
               aria-selected={tab === item.id} tabIndex={tab === item.id ? 0 : -1} onClick={() => setTab(item.id)} onKeyDown={onTabKey}
-              className={`-mb-px border-b-2 px-3 pb-3 text-sm font-semibold ${tab === item.id ? "border-brand text-action" : "border-transparent text-muted hover:text-ink"}`}>{item.label}</button>
+              className={`-mb-px border-b-2 px-3 pb-3 text-sm font-semibold ${tab === item.id ? "border-[var(--tone-accent)] text-[var(--tone-text)]" : "border-transparent text-muted hover:text-ink"}`}>{item.label}</button>
           ))}
         </div>
 
@@ -85,17 +86,17 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
                     </li>
                   ))}</ul>
                 </Card>
-                {report.tools.length > 0 && <Card title="Dụng cụ chuẩn bị"><ul className="flex flex-wrap gap-2">{report.tools.map((tool) => <li key={tool} className="rounded-lg bg-orange-soft px-3 py-2 text-sm">{tool}</li>)}</ul></Card>}
+                {report.tools.length > 0 && <Card title="Dụng cụ chuẩn bị"><ul className="flex flex-wrap gap-2">{report.tools.map((tool) => <li key={tool} className="rounded-lg bg-[var(--tone-tint)] px-3 py-2 text-sm text-[var(--tone-text)]">{tool}</li>)}</ul></Card>}
                 {detail?.steps.length ? <PrepSteps detail={detail} /> : <Card title="Cách thực hiện">
                   <ol className="space-y-4">{report.steps.map((step, index) => (
-                    <li key={step} className="flex gap-3"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-orange-soft text-sm font-semibold text-action">{index + 1}</span><p className="pt-0.5 text-sm leading-6 text-muted">{step}</p></li>
+                    <li key={step} className="flex gap-3"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-[var(--tone-tint)] text-sm font-semibold text-[var(--tone-text)]">{index + 1}</span><p className="pt-0.5 text-sm leading-6 text-muted">{step}</p></li>
                   ))}</ol>
                 </Card>}
               </div>
               <div className="space-y-4">
                 <Card title="Tóm tắt một khẩu phần">
                   <dl className="grid grid-cols-2 gap-3">{nutrients.slice(0, 4).map(([label, value, unit]) => (
-                    <div key={label} className="rounded-xl bg-cream p-3"><dt className="text-xs text-muted">{label}</dt><dd className="mt-1 font-semibold text-strong">{value ?? "—"} {value !== null ? unit : ""}</dd></div>
+                    <div key={label} className="rounded-xl bg-[var(--tone-soft)] p-3"><dt className="text-xs text-muted">{label}</dt><dd className="mt-1 font-semibold text-strong">{value ?? "—"} {value !== null ? unit : ""}</dd></div>
                   ))}</dl>
                 </Card>
                 {detail?.warnings.length ? (
@@ -123,7 +124,7 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
           ) : (
             <div className="space-y-5">
               <dl className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{nutrients.map(([label, value, unit]) => (
-                <div key={label} className="rounded-xl border border-line bg-cream p-4">
+                <div key={label} className="rounded-xl border border-[var(--tone-line)] bg-card p-4">
                   <dt className="text-sm text-muted">{label}</dt>
                   <dd className="mt-1 text-2xl font-semibold text-strong">{value ?? <span className="text-base">Chưa đủ dữ liệu</span>}{value !== null && <small className="ml-1 text-sm font-medium">{unit}</small>}</dd>
                   <span className="mt-2 block text-xs text-muted">Ước tính cho một khẩu phần</span>
@@ -139,12 +140,12 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
             </div>
           )}
         </div>
-        <p className="mt-6 rounded-xl border border-line bg-cream p-4 text-sm text-muted"><strong className="block text-base text-strong">Muốn thay đổi công thức?</strong>Hỏi trợ lý bên dưới để so sánh hoặc tìm nguyên liệu phù hợp hơn, rồi chọn lại và tạo báo cáo mới.</p>
+        <p className="mt-6 rounded-xl border border-[var(--tone-line)] bg-card p-4 text-sm text-muted"><strong className="block text-base text-strong">Muốn thay đổi công thức?</strong>Hỏi trợ lý bên dưới để so sánh hoặc tìm nguyên liệu phù hợp hơn, rồi chọn lại và tạo báo cáo mới.</p>
       </div>
     </article>
   );
 }
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="rounded-xl border border-line p-4"><h3 className="mb-3 font-semibold text-strong">{title}</h3>{children}</section>;
+  return <section className="rounded-xl border border-[var(--tone-line)] bg-card p-4"><h3 className="mb-3 font-semibold text-[var(--tone-text)]">{title}</h3>{children}</section>;
 }

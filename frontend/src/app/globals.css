@@ -1,29 +1,31 @@
 @import "tailwindcss";
 
-/* Fresh Citrus design tokens (brand-guideline.md). Use utilities like bg-brand, text-muted, border-line. */
+/* Fresh Citrus design tokens, Citrus Grove palette (brand-guideline.md; logo: public/brand). Use utilities like bg-brand, text-muted, border-line.
+   brand = Citrus (fills/accents only, never text on light), action = Deep Grove (buttons, links), lime = Lime Zest (decorative only). */
 @theme {
   --font-sans: var(--font-ui), Arial, sans-serif;
 
-  --color-brand: #f97316;
-  --color-action: #c2410c;
-  --color-action-hover: #9a3412;
-  --color-orange-soft: #fff3e8;
-  --color-peach: #fdba74;
-  --color-warm: #fffaf5;
+  --color-brand: #ff8a3d;
+  --color-action: #16332b;
+  --color-action-hover: #0e241e;
+  --color-orange-soft: #fff1e3;
+  --color-peach: #ffc49a;
+  --color-warm: #fffbf4;
 
-  --color-cream: #fffdf5;
+  --color-cream: #fff7ea;
   --color-card: #ffffff;
-  --color-line: #f1e7d8;
-  --color-strong: #3a220d;
-  --color-ink: #2b1a0a;
-  --color-muted: #6b5a45;
-  --color-subtle: #9a8a76;
-  --color-neutral-soft: #f5f5f4;
+  --color-line: #eee6d6;
+  --color-strong: #16332b;
+  --color-ink: #1c2b26;
+  --color-muted: #55665f;
+  --color-subtle: #7a8a83;
+  --color-neutral-soft: #f2f1ec;
 
-  --color-green: #84cc16;
-  --color-green-text: #4d7c0f;
-  --color-green-soft: #f3fce7;
-  --color-green-line: #d9f99d;
+  --color-lime: #c9e86a;
+  --color-green: #5c8f22;
+  --color-green-text: #3f6212;
+  --color-green-soft: #f4fae1;
+  --color-green-line: #ddefa6;
   --color-yellow: #facc15;
   --color-yellow-text: #a16207;
   --color-yellow-soft: #fff8d6;
@@ -43,8 +45,8 @@
   --radius-card: 1.25rem;
   --radius-panel: 1.5rem;
 
-  --shadow-card: 0 12px 32px rgb(58 34 13 / 8%);
-  --shadow-bar: 0 4px 20px -4px rgb(43 26 10 / 6%);
+  --shadow-card: 0 12px 32px rgb(22 51 43 / 8%);
+  --shadow-bar: 0 4px 20px -4px rgb(22 51 43 / 6%);
 }
 
 @layer base {
@@ -54,14 +56,14 @@ body { margin: 0; color: var(--color-ink); background: var(--color-cream); font-
 button, input, textarea, select { font: inherit; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
-:where(a, button, input, textarea, select, summary, [tabindex]):focus-visible { outline: 3px solid rgb(249 115 22 / 35%); outline-offset: 2px; }
+:where(a, button, input, textarea, select, summary, [tabindex]):focus-visible { outline: 3px solid rgb(22 51 43 / 55%); outline-offset: 2px; }
 }
 
 /* Component classes sit in a layer so Tailwind utilities (hidden, w-full, size-*) can override them. */
 @layer components {
 .soft-card { border: 1px solid var(--color-line); background: var(--color-card); border-radius: var(--radius-card); box-shadow: var(--shadow-card); }
 .field { width: 100%; border: 1px solid var(--color-line); border-radius: var(--radius-control); background: var(--color-card); padding: 12px 14px; color: var(--color-ink); }
-.field:focus { border-color: var(--color-brand); outline: 3px solid rgb(249 115 22 / 15%); }
+.field:focus { border-color: var(--color-action); outline: 3px solid rgb(255 138 61 / 25%); }
 .field:disabled { opacity: .6; }
 
 .btn { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: 8px; border-radius: var(--radius-control); padding: 10px 16px; font-size: 1rem; font-weight: 600; line-height: 1.25; text-decoration: none; white-space: nowrap; transition: background .15s ease, border-color .15s ease, transform .15s ease; }

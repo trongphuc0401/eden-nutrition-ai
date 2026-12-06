@@ -35,6 +35,25 @@ describe("streamChat", () => {
     expect(body.selectedIngredientIds).toEqual(["oi"]);
   });
 
+  it("delivers the ingredient photo gallery before the answer text", async () => {
+    const gallery = { type: "gallery", items: [
+      { ingredient_id: "cam", name: "Cam", category: "fruit", color_group: "orange", image: { url: "https://upload.wikimedia.org/cam.jpg", license: "CC BY-SA 4.0", author: "Ivar" } },
+      { ingredient_id: "buoi", name: "Bưởi", category: "fruit", color_group: null, image: null },
+    ] };
+    const events = `event: thread\ndata: {"thread_id":"t1"}\n\nevent: gallery\ndata: ${JSON.stringify(gallery)}\n\n`
+      + 'event: delta\ndata: {"text":"Cam"}\n\nevent: done\ndata: {"message_id":2,"intent":"compare","thread_id":"t1"}\n\n';
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(sseResponse([events])));
+    const { streamChat } = await import("./chat-api");
+    const seen: string[] = [];
+    let received: unknown = null;
+    await streamChat({ message: "so sánh cam và bưởi", threadId: null, profile: defaultProfile, selectedIds: [] }, (event) => {
+      seen.push(event.event);
+      if (event.event === "gallery") received = event.data;
+    });
+    expect(seen).toEqual(["thread", "gallery", "delta", "done"]);
+    expect(received).toEqual(gallery);
+  });
+
   it("explains an expired session instead of failing silently", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 401 })));
     const { streamChat } = await import("./chat-api");

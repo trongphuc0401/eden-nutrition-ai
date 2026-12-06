@@ -1,15 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <circle cx="32" cy="34" r="26" fill="#F97316"/>
-  <circle cx="32" cy="34" r="21" fill="#FFF3E8"/>
-  <path d="M32 16a18 18 0 0 1 11.4 4.1L32 34V16Z" fill="#FDBA74"/>
-  <path d="M45.8 22.6A18 18 0 0 1 50 34H32l13.8-11.4Z" fill="#FB923C"/>
-  <path d="M50 34a18 18 0 0 1-4.2 11.4L32 34h18Z" fill="#FDBA74"/>
-  <path d="M43.4 47.9A18 18 0 0 1 32 52V34l11.4 13.9Z" fill="#FB923C"/>
-  <path d="M32 52a18 18 0 0 1-11.4-4.1L32 34v18Z" fill="#FDBA74"/>
-  <path d="M18.2 45.4A18 18 0 0 1 14 34h18L18.2 45.4Z" fill="#FB923C"/>
-  <path d="M14 34a18 18 0 0 1 4.2-11.4L32 34H14Z" fill="#FDBA74"/>
-  <path d="M20.6 20.1A18 18 0 0 1 32 16v18L20.6 20.1Z" fill="#FB923C"/>
-  <circle cx="32" cy="34" r="3.5" fill="#FFFDF5"/>
-  <path d="M36 12c2.5-5.5 8.5-8 14-7-1 5.5-4.5 10-10.5 10.5-1.5.1-2.8-.8-3.5-3.5Z" fill="#84CC16"/>
-  <path d="M36.5 12.5c4-2.5 7.5-4 11-5" stroke="#4D7C0F" stroke-width="1.8" stroke-linecap="round"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#16332B"/><g transform="translate(4.48 5.34) scale(0.86)"><path fill="#FF8A3D" fill-rule="evenodd" d="M6 36A24 24 0 1 0 54 36A24 24 0 1 0 6 36ZM9.5 36A20.5 20.5 0 1 1 50.5 36A20.5 20.5 0 1 1 9.5 36Z"/><circle cx="30" cy="36" r="20.5" fill="#FFF7EA"/><path fill="#FF8A3D" d="M31.7 34.3L37.94 20.41A17.5 17.5 0 0 1 45.59 28.06ZM32.4 36L46.64 30.59A17.5 17.5 0 0 1 46.64 41.41ZM31.7 37.7L45.59 43.94A17.5 17.5 0 0 1 37.94 51.59ZM30 38.4L35.41 52.64A17.5 17.5 0 0 1 24.59 52.64ZM28.3 37.7L22.06 51.59A17.5 17.5 0 0 1 14.41 43.94ZM27.6 36L13.36 41.41A17.5 17.5 0 0 1 13.36 30.59ZM28.3 34.3L14.41 28.06A17.5 17.5 0 0 1 22.06 20.41ZM30 33.6L24.59 19.36A17.5 17.5 0 0 1 35.41 19.36Z"/><path fill="#C9E86A" d="M35.4 11.6C37.5 3.6 46 -0.4 57.4 1.2Z"/><path fill="#FFF7EA" d="M36.8 14.4L58.8 4C57.6 13.6 48.8 18.8 36.8 14.4Z"/></g></svg>

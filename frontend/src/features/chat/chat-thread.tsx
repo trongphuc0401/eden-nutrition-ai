@@ -4,6 +4,7 @@ import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import type { ChatAction, ChatCard, NutritionKey } from "@/lib/chat-api";
 import { scrollWithin } from "@/lib/scroll";
+import { FruitGallery } from "./fruit-gallery";
 import type { ChatMessage } from "./use-chat";
 
 const COLUMNS: { key: NutritionKey; label: string; unit: string }[] = [
@@ -74,6 +75,7 @@ function AssistantMessage({ message, onAction, onRetry, onEditPrompt, onCopy, bu
     <article className="max-w-full rounded-2xl rounded-bl-md border border-line bg-card p-4 shadow-card sm:max-w-[92%]">
       <span className="sr-only">Trợ lý: </span>
       {thinking && <AgentSteps steps={message.steps} active />}
+      {message.gallery && <div className={thinking ? "mt-3" : undefined}><FruitGallery gallery={message.gallery} /></div>}
       {message.text && <RichText text={message.text} />}
       {message.state === "streaming" && message.text && <p className="mt-2 text-xs text-subtle">Đang viết câu trả lời…</p>}
       {message.cards.map((card, index) => <NutritionTable key={index} card={card} />)}

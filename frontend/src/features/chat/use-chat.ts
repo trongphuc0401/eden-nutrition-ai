@@ -12,6 +12,7 @@ import {
   streamChat,
   type ChatAction,
   type ChatCard,
+  type ChatGallery,
   type ChatModelList,
   type ChatThreadSummary,
   type StoredMessage,
@@ -26,6 +27,8 @@ export type ChatMessage = {
   steps: string[];
   state: "streaming" | "done" | "error" | "stopped";
   cards: ChatCard[];
+  /** assistant only: photos of the ingredients the answer is about, arrives before the text */
+  gallery?: ChatGallery | null;
   actions: ChatAction[];
   error?: string;
   dataSource?: string;
@@ -70,6 +73,7 @@ function mapStoredMessages(stored: StoredMessage[]): ChatMessage[] {
       steps: [],
       state: "done",
       cards: message.metadata.cards ?? [],
+      gallery: message.metadata.gallery ?? null,
       actions: message.metadata.actions ?? [],
       dataSource: message.metadata.data_source,
       datasetVersion: message.metadata.dataset_version,
@@ -207,6 +211,9 @@ export function useChat({ profile, selectedIds, enabled }: { profile: Profile; s
             break;
           case "status":
             update(assistantId, (m) => ({ ...m, steps: [...m.steps.filter((s) => s !== "Đang gửi câu hỏi…"), event.data.text] }));
+            break;
+          case "gallery":
+            update(assistantId, (m) => ({ ...m, gallery: event.data }));
             break;
           case "delta":
             update(assistantId, (m) => ({ ...m, text: m.text + event.data.text }));

@@ -1,8 +1,21 @@
 import type { Metadata, Viewport } from "next";
-import { Poppins } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 
-const poppins = Poppins({ subsets: ["latin", "latin-ext"], weight: ["400", "500", "600", "700"], variable: "--font-ui" });
+const svnMont = localFont({
+  src: [
+    { path: "./fonts/SVN-Mont-Light.ttf", weight: "300", style: "normal" },
+    { path: "./fonts/SVN-Mont-LightItalic.ttf", weight: "300", style: "italic" },
+    { path: "./fonts/SVN-Mont-Regular.ttf", weight: "400 500", style: "normal" },
+    { path: "./fonts/SVN-Mont-Italic.ttf", weight: "400 500", style: "italic" },
+    { path: "./fonts/SVN-Mont-SemiBold.ttf", weight: "600 700", style: "normal" },
+    { path: "./fonts/SVN-Mont-SemiBoldItalic.ttf", weight: "600 700", style: "italic" },
+    { path: "./fonts/SVN-Mont-Heavy.ttf", weight: "800 900", style: "normal" },
+    { path: "./fonts/SVN-Mont-HeavyItalic.ttf", weight: "800 900", style: "italic" },
+  ],
+  variable: "--font-ui",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
@@ -29,8 +42,8 @@ export const metadata: Metadata = {
   robots: { index: true, follow: true },
 };
 
-export const viewport: Viewport = { themeColor: "#fffdf5" };
+export const viewport: Viewport = { themeColor: "#fff7ea" };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
-  return <html lang="vi" className={poppins.variable} suppressHydrationWarning><body suppressHydrationWarning>{children}</body></html>;
+  return <html lang="vi" className={svnMont.variable} suppressHydrationWarning><body suppressHydrationWarning>{children}</body></html>;
 }
