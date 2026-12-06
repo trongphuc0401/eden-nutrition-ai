@@ -131,7 +131,7 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
               ))}</dl>
               <Card title="Gợi ý dựa trên hướng dẫn dinh dưỡng">
                 <p className="text-sm leading-6 text-muted">Công thức hạn chế đường thêm vào, ưu tiên chất xơ và protein thực vật. Chế độ ăn lành mạnh vẫn cần đa dạng thực phẩm, vận động phù hợp và theo dõi cùng chuyên gia nếu bạn có tình trạng sức khỏe cần lưu ý.</p>
-                <p className="mt-3 text-xs text-muted">AI tổng hợp nội dung tham khảo, không phải tư vấn y tế cá nhân.</p>
+                <p className="mt-3 text-xs text-muted">Eden Nutrition tổng hợp nội dung tham khảo, không phải tư vấn y tế cá nhân.</p>
               </Card>
               <Card title="Nguồn và thông tin đã dùng">
                 <ul className="list-disc space-y-2 pl-5 text-sm text-muted">{report.sources.map((source) => <li key={source}>{source}</li>)}<li>Hồ sơ tại thời điểm tạo · {hometown}</li></ul>

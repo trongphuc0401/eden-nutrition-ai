@@ -1,4 +1,6 @@
-# Front End — Fresh Citrus AI Wellness
+# Eden Nutrition — Web
+
+Giao diện web của Eden Nutrition: trợ lý AI tạo công thức sinh tố từ trái cây Việt theo mùa, theo hồ sơ sức khỏe. Phong cách thiết kế: Fresh Citrus (xem `references/DESIGN.md`).
 
 ## Chạy local
 

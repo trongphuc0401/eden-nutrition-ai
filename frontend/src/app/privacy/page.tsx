@@ -5,8 +5,8 @@ import { buttonClass } from "@/components/ui/button";
 import { PrivacyPolicy } from "@/features/privacy/privacy-policy";
 
 export const metadata: Metadata = {
-  title: "Chính sách quyền riêng tư | Fresh Citrus",
-  description: "Cách Fresh Citrus thu thập, sử dụng và bảo vệ dữ liệu sức khỏe của bạn.",
+  title: "Chính sách quyền riêng tư",
+  description: "Cách Eden Nutrition thu thập, sử dụng và bảo vệ dữ liệu sức khỏe của bạn.",
 };
 
 export default function PrivacyPage() {

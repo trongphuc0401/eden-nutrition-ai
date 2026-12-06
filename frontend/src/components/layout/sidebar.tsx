@@ -26,7 +26,7 @@ export function SidebarContent({ view, setView, onNewThread, threads, activeThre
   const [pendingDelete, setPendingDelete] = useState<ChatThreadSummary | null>(null);
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <button className="mb-6 rounded-xl text-left" onClick={() => setView("workspace")} aria-label="Fresh Citrus, về trợ lý AI"><Logo /></button>
+      <button className="mb-6 rounded-xl text-left" onClick={() => setView("workspace")} aria-label="Eden Nutrition, về trợ lý AI"><Logo /></button>
       <Button variant="primary" className="mb-4 w-full" onClick={onNewThread}><Icon name="plus" />Đoạn chat mới</Button>
       <nav className="space-y-1" aria-label="Điều hướng chính">
         {NAV.map((item) => {

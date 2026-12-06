@@ -4,10 +4,10 @@
  * Bump PRIVACY_POLICY_VERSION (and the backend's PRIVACY_POLICY_VERSION) whenever this text changes:
  * every user is then asked to consent again.
  */
-export const PRIVACY_POLICY_VERSION = "2026-12-02";
+export const PRIVACY_POLICY_VERSION = "2026-12-06";
 
 export const MEDICAL_DISCLAIMER =
-  "Fresh Citrus đưa ra gợi ý dinh dưỡng mang tính tham khảo, không thay thế chẩn đoán, điều trị hay tư vấn của bác sĩ hoặc chuyên gia dinh dưỡng.";
+  "Eden Nutrition đưa ra gợi ý dinh dưỡng mang tính tham khảo, không thay thế chẩn đoán, điều trị hay tư vấn của bác sĩ hoặc chuyên gia dinh dưỡng.";
 
 const contact = process.env.NEXT_PUBLIC_PRIVACY_CONTACT;
 

@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Logo } from "@/components/brand/logo";
 import { Button, buttonClass } from "@/components/ui/button";
+import { ContentImage } from "@/components/ui/content-image";
 import { Field } from "@/components/ui/field";
 import { Icon } from "@/components/ui/icon";
 import { googleLoginUrl, loginWithPassword, registerWithPassword } from "@/lib/api";
@@ -285,13 +286,13 @@ export function SignIn({
             </div>
           )}
         </div>
-        <div className="relative hidden min-h-72 overflow-hidden bg-orange-soft p-8 md:block" aria-hidden="true">
-          <div className="absolute -right-10 -top-12 size-56 rounded-full bg-yellow opacity-60" />
-          <div className="absolute -bottom-16 -left-12 size-64 rounded-full bg-green opacity-40" />
-          <div className="relative mt-20 rounded-card border border-white/80 bg-white/90 p-5 shadow-card">
-            <span className="grid size-12 place-items-center rounded-2xl bg-orange-soft text-brand"><Icon name="leaf" className="size-6" /></span>
+        <div className="relative hidden min-h-72 overflow-hidden bg-orange-soft md:flex md:flex-col md:justify-end" aria-hidden="true">
+          <ContentImage name="signInHero" priority sizes="(min-width: 768px) 45vw, 100vw" className="absolute inset-0 size-full object-cover object-top" />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-[#fff3e8] via-[#fff3e8]/80 to-transparent" />
+          <div className="relative z-10 m-8 rounded-card border border-white/90 bg-white/92 p-5 shadow-card backdrop-blur-sm">
+            <span className="grid size-11 place-items-center rounded-2xl bg-orange-soft text-brand"><Icon name="leaf" className="size-5" /></span>
             <p className="mt-3 text-lg font-semibold text-strong">Nguyên liệu bạn chọn</p>
-            <p className="mt-2 text-sm leading-6 text-muted">Rõ nguồn gốc, rõ ngữ cảnh và luôn có quyền điều chỉnh trước khi tạo.</p>
+            <p className="mt-1.5 text-sm leading-6 text-muted">Rõ nguồn gốc, rõ ngữ cảnh và luôn có quyền điều chỉnh trước khi tạo.</p>
           </div>
         </div>
       </section>
