@@ -18,6 +18,8 @@ type Props = {
   fullWidth?: boolean;
   /** horizontal alignment of the dropdown menu when not fullWidth */
   align?: "left" | "right" | "center";
+  /** compact pill trigger for single-row prompt composer */
+  compact?: boolean;
   /** override notice shown when AI mode is off */
   inactiveMessage?: string;
 };
@@ -29,7 +31,7 @@ function modelBadge(item: ChatModel): { text: string; className: string } {
 }
 
 /** Model dropdown beside the chat input or inside the report context panel. */
-export function ModelPicker({ models, value, onChange, disabled, aiEnabled, placement = "up", fullWidth = false, align = "right", inactiveMessage }: Props) {
+export function ModelPicker({ models, value, onChange, disabled, aiEnabled, placement = "up", fullWidth = false, align = "right", compact = false, inactiveMessage }: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -67,7 +69,7 @@ export function ModelPicker({ models, value, onChange, disabled, aiEnabled, plac
   const menuAlign = fullWidth ? "left-0 w-full" : align === "center" ? "left-1/2 -translate-x-1/2 w-72 max-w-[calc(100vw-2rem)]" : align === "left" ? "left-0 w-76 max-w-[calc(100vw-2rem)]" : "right-0 w-76 max-w-[calc(100vw-2rem)]";
 
   return (
-    <div ref={rootRef} className={`relative ${fullWidth ? "w-full" : align === "center" ? "" : "ml-auto"}`}>
+    <div ref={rootRef} className={`relative ${fullWidth ? "w-full" : align === "center" || compact ? "" : "ml-auto"}`}>
       <button
         ref={buttonRef}
         type="button"
@@ -77,16 +79,17 @@ export function ModelPicker({ models, value, onChange, disabled, aiEnabled, plac
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={`Model AI: ${current.label}. Đổi model`}
-        className={`flex items-center gap-1.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-not-allowed disabled:opacity-60 ${
-          fullWidth
+        className={`flex items-center gap-1.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand disabled:cursor-not-allowed disabled:opacity-60 ${fullWidth
             ? "min-h-10 w-full justify-between rounded-xl border border-line bg-card px-3 py-2 text-ink hover:border-peach hover:bg-orange-soft/50"
-            : "min-h-8 rounded-lg px-2 text-muted hover:bg-orange-soft hover:text-ink"
-        }`}
+            : compact
+              ? "min-h-9 rounded-full px-1.5 text-muted hover:bg-orange-soft hover:text-ink sm:px-2.5"
+              : "min-h-8 rounded-lg px-2 text-muted hover:bg-orange-soft hover:text-ink"
+          }`}
       >
-        <span className="flex min-w-0 items-center gap-1.5">
+        <span className="flex min-w-0 items-center gap-1 sm:gap-1.5">
           <Icon name="sparkles" className="size-3.5 shrink-0 text-action" />
-          <span className="truncate">{current.label}</span>
-          <span className={`shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold ${badge.className}`}>{badge.text}</span>
+          <span className={compact ? "max-w-[78px] truncate sm:max-w-none" : "truncate"}>{current.label}</span>
+          <span className={`${compact ? "hidden sm:inline-flex" : "inline-flex"} shrink-0 rounded-full px-1.5 py-px text-[10px] font-semibold ${badge.className}`}>{badge.text}</span>
         </span>
         <Icon name="chevronDown" className={`size-3.5 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} />
       </button>
