@@ -460,3 +460,76 @@ class MechanicalRepairTests(unittest.TestCase):
         self.assertEqual(call_zai.call_count, 2)
         self.assertEqual(metadata["repairs"], 1)
         self.assertIn("sua-dau-nanh", [item.ingredient_id for item in proposal.ingredients])
+
+    def test_validator_rejects_dropping_selected_out_of_season_ingredients(self) -> None:
+        proposal = RecipeProposal.model_validate(
+            {
+                "title": "Sinh tố tự đổi nguyên liệu",
+                "ingredients": [
+                    {"ingredient_id": "cam", "amount": 150, "unit": "g", "reason": "đúng mùa"},
+                    {"ingredient_id": "sua-dau-nanh", "amount": 100, "unit": "g", "reason": "nền"},
+                ],
+                "suggested_ingredient_ids": ["cam", "sua-dau-nanh"],
+                "steps": ["Rửa cam.", "Cho nguyên liệu vào máy.", "Xay mịn và dùng ngay."],
+                "prep_minutes": 5,
+                "rationale": "Đổi sang nguyên liệu khác.",
+                "ai_provider": "zai",
+                "ai_model": "glm-4.5-flash",
+                "prompt_version": "test",
+            }
+        )
+        errors = validate_proposal(proposal, PROFILE, {"chom-chom", "dau-da"}, True)
+        self.assertTrue(any("giữ lại toàn bộ nguyên liệu người dùng đã chọn" in error for error in errors))
+        self.assertTrue(any("chom-chom" in error and "dau-da" in error for error in errors))
+
+    @patch("app.services.recipe_generation_service._call_zai")
+    def test_prompt_and_repair_preserve_selected_ingredients_even_out_of_season(self, call_zai) -> None:
+        from app.services.recipe_generation_service import _prompt
+
+        selected, _ = resolve_ingredients(["chom-chom", "dau-da"])
+        prompt_text = _prompt(PROFILE, selected, 1, "", False, [], None)
+        self.assertIn("trái mùa", prompt_text)
+        self.assertIn("Không được thêm bất kỳ nguyên liệu nào ngoài 'Nguyên liệu đã chọn'", prompt_text)
+
+        call_zai.side_effect = [
+            (
+                {
+                    "title": "Sinh tố thay thế",
+                    "ingredients": [{"ingredient_id": "cam", "amount": 150, "unit": "g", "reason": "đúng mùa"}],
+                    "suggested_ingredient_ids": ["cam"],
+                    "steps": ["Rửa cam.", "Cho vào máy.", "Xay mịn và dùng ngay."],
+                    "prep_minutes": 5,
+                    "rationale": "Thử thay thế.",
+                },
+                {},
+                "glm-4.5-flash",
+            ),
+            (
+                {
+                    "title": "Sinh tố chôm chôm dâu da",
+                    "ingredients": [
+                        {"ingredient_id": "chom-chom", "amount": 80, "unit": "g", "reason": "nguyên liệu đã chọn"},
+                        {"ingredient_id": "dau-da", "amount": 80, "unit": "g", "reason": "nguyên liệu đã chọn"},
+                    ],
+                    "suggested_ingredient_ids": [],
+                    "steps": ["Rửa sạch nguyên liệu.", "Cho chôm chôm và dâu da vào máy.", "Xay mịn và dùng ngay."],
+                    "prep_minutes": 6,
+                    "rationale": "Giữ đúng nguyên liệu đã chọn.",
+                },
+                {},
+                "glm-4.5-flash",
+            ),
+        ]
+        with patch.object(settings, "report_recipe_mode", "zai"), patch.object(settings, "zai_api_key", "test-key"):
+            proposal, metadata = generate_recipe_proposal(
+                profile=PROFILE,
+                selected=selected,
+                servings=1,
+                user_prompt="",
+                allow_suggestions=False,
+                rejected_ids=[],
+            )
+        self.assertEqual(call_zai.call_count, 2)
+        self.assertEqual(metadata["repairs"], 1)
+        self.assertEqual([item.ingredient_id for item in proposal.ingredients], ["chom-chom", "dau-da"])
+        self.assertEqual(proposal.suggested_ingredient_ids, [])
