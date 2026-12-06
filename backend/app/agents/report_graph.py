@@ -17,7 +17,7 @@ from app.services.clinical_rule_service import (
 )
 from app.services.pdf_report_service import render_report_pdf
 from app.services.pdf_storage import pdf_storage
-from app.services.report_calculation_service import calculate_nutrition
+from app.services.report_calculation_service import calculate_nutrition, ml_supported
 from app.services.personalization_service import describe, energy_plan, personal_thresholds, region_scope
 from app.services import report_calculation_service
 from app.services.report_data_service import load_cover_images, reference_metadata, resolve_ingredients, slugify
@@ -168,13 +168,22 @@ def generate_recipe(state: NutritionReportState) -> dict[str, Any]:
         }
         for item in proposal.ingredients
     ]
+    has_liquid_or_fruit = any(
+        ml_supported(item) or enrichment.is_plain_water(item) or item.get("category") == "fruit"
+        for item in ingredients
+    )
+    usage = (
+        "Dùng như bữa phụ. Không tự thay thế bữa chính hoặc phác đồ điều trị."
+        if has_liquid_or_fruit
+        else "Thêm khoảng 150–200 ml nước lọc hoặc đá viên khi xay để đạt độ sánh vừa uống. Dùng như bữa phụ; không tự thay thế bữa chính hoặc phác đồ điều trị."
+    )
     recipe = {
         "title": proposal.title,
         "goal": goal,
         "servings": int(request.get("servings", 1)),
         "ingredients": ingredients,
         "steps": proposal.steps,
-        "usage": "Dùng như bữa phụ. Không tự thay thế bữa chính hoặc phác đồ điều trị.",
+        "usage": usage,
         "substitutions": "Mọi thay đổi nguyên liệu cần được xác nhận và tính lại report.",
         "ai_summary": proposal.rationale,
         "prep_minutes": proposal.prep_minutes,
@@ -190,6 +199,8 @@ def generate_recipe(state: NutritionReportState) -> dict[str, Any]:
         }
     )
     warnings = list(state.get("warnings", []))
+    if not has_liquid_or_fruit:
+        warnings.append("Công thức hiện chỉ gồm nguyên liệu khô/đặc; bạn nên thêm khoảng 150–200 ml nước lọc hoặc đá viên khi xay.")
     if unknown:
         warnings.append("Đề xuất chứa nguyên liệu thiếu dữ liệu: " + ", ".join(unknown))
     return {

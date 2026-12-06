@@ -16,6 +16,7 @@ export type Ingredient = {
   id: string; name: string; seasonal: "in" | "out" | "unknown"; region: string; kind: "fruit" | "support";
   season_months?: number[]; source?: string;
   image_url?: string | null; image_license?: string | null; image_status?: string | null; color_group?: string | null;
+  missing_nutrients?: string[];
 };
 
 export type Report = {

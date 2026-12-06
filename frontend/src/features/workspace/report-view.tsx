@@ -16,7 +16,7 @@ import { IngredientSeasonTable, SeasonCalendar } from "./report/season-calendar"
 const TABS = [{ id: "recipe", label: "Công thức" }, { id: "nutrition", label: "Phân tích cho bạn" }] as const;
 type Tab = (typeof TABS)[number]["id"];
 
-export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report: Report; hometown: string; onToggleSaved: () => void; onCopy: (text: string) => void }) {
+export function ReportView({ report, hometown, onToggleSaved, onCopy, onEditIngredients, onRegenerateStrict }: { report: Report; hometown: string; onToggleSaved: () => void; onCopy: (text: string) => void; onEditIngredients?: () => void; onRegenerateStrict?: () => void }) {
   const [tab, setTab] = useState<Tab>("recipe");
   const detail = report.detail ?? null;
   const inSeason = detail?.ingredients.some((item) => item.season.status === "in_season");
@@ -140,7 +140,16 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
             </div>
           )}
         </div>
-        <p className="mt-6 rounded-xl border border-[var(--tone-line)] bg-card p-4 text-sm text-muted"><strong className="block text-base text-strong">Muốn thay đổi công thức?</strong>Hỏi trợ lý bên dưới để so sánh hoặc tìm nguyên liệu phù hợp hơn, rồi chọn lại và tạo báo cáo mới.</p>
+        <div className="mt-6 rounded-xl border border-[var(--tone-line)] bg-card p-4 text-sm text-muted">
+          <strong className="block text-base text-strong">Muốn thay đổi công thức?</strong>
+          <p className="mt-1">Hỏi trợ lý bên dưới để so sánh hoặc tìm nguyên liệu phù hợp hơn, rồi chọn lại và tạo báo cáo mới.</p>
+          {(onEditIngredients || onRegenerateStrict) && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              {onEditIngredients && <Button size="sm" onClick={onEditIngredients}>Chỉnh nguyên liệu</Button>}
+              {onRegenerateStrict && <Button size="sm" variant="ghost" onClick={onRegenerateStrict}>Tạo lại chỉ với nguyên liệu đã chọn</Button>}
+            </div>
+          )}
+        </div>
       </div>
     </article>
   );
