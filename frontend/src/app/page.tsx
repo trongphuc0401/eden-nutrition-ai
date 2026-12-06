@@ -64,6 +64,7 @@ export default function Home() {
   const toastTimer = useRef<number | undefined>(undefined);
   const reportSectionRef = useRef<HTMLDivElement>(null);
   const workspaceScrollRef = useRef<HTMLDivElement>(null);
+  const lastAllowSuggestionsRef = useRef(true);
   const [showScrollDown, setShowScrollDown] = useState(false);
 
   const report = generation.report;
@@ -209,6 +210,7 @@ export default function Home() {
   const onStep = (step: number) => dispatchGeneration({ type: "STEP", step });
   const begin = async (prompt = "", ids?: string[], allowSuggestions = true) => {
     const chosen = ids ?? selectedIds;
+    lastAllowSuggestionsRef.current = allowSuggestions;
     if (!profile.hometown.trim()) {
       go("profile");
       openToast("Vui lòng chọn quê quán (bắt buộc) trong hồ sơ trước khi tạo công thức.", "error");
@@ -311,8 +313,11 @@ export default function Home() {
                 <p className="mt-2 text-muted">{status === "blocked" ? "Cập nhật hồ sơ sức khỏe nếu thông tin chưa đúng." : "Thông tin đã nhập vẫn được giữ. Bạn có thể thử lại hoặc chỉnh lựa chọn."}</p>
                 <div className="mt-5 flex flex-wrap gap-3">
                   {status === "blocked"
-                    ? <Button variant="primary" onClick={() => go("profile")}>Cập nhật hồ sơ</Button>
-                    : <Button variant="primary" onClick={() => void begin()}><Icon name="refresh" className="size-4" />Thử lại</Button>}
+                    ? <>
+                      <Button variant="primary" onClick={() => go("profile")}>Cập nhật hồ sơ</Button>
+                      <Button onClick={() => { setSelectedIds([]); void begin("", []); }}>Để AI gợi ý nguyên liệu an toàn</Button>
+                    </>
+                    : <Button variant="primary" onClick={() => void begin("", undefined, lastAllowSuggestionsRef.current)}><Icon name="refresh" className="size-4" />Thử lại</Button>}
                   <Button onClick={() => setShowPicker(true)}>Chỉnh nguyên liệu</Button>
                 </div>
               </div>
@@ -331,7 +336,9 @@ export default function Home() {
                   </div>
                 )}
                 <p className="text-sm font-semibold text-action">Công thức sinh tố #{reportIndex}</p>
-                <ReportView report={currentReport} hometown={profile.hometown} onToggleSaved={() => toggleSaved(currentReport)} onCopy={copyText} />
+                <ReportView report={currentReport} hometown={profile.hometown} onToggleSaved={() => toggleSaved(currentReport)} onCopy={copyText}
+                  onEditIngredients={() => setShowPicker(true)}
+                  onRegenerateStrict={selected.length > 0 ? () => void begin("", undefined, false) : undefined} />
               </div>
             )}
           </>}
