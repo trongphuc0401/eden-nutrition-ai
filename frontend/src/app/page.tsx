@@ -32,7 +32,7 @@ import { cancelPendingReport, confirmReport, fetchReport, fetchReportModels, gen
 import type { Ingredient, Profile, Report, SessionUser } from "@/lib/types";
 
 const TITLES: Record<View, string> = {
-  signin: "Fresh Citrus", onboarding: "Thiết lập hồ sơ", workspace: "Trợ lý dinh dưỡng",
+  signin: "Eden Nutrition", onboarding: "Thiết lập hồ sơ", workspace: "Trợ lý dinh dưỡng",
   history: "Lịch sử công thức", saved: "Công thức đã lưu", profile: "Hồ sơ sức khỏe",
 };
 

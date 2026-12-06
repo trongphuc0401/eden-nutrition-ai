@@ -59,10 +59,10 @@ for s in ("Title","Heading 1","Heading 2","Heading 3"):
     styles[s].font.name="Aptos Display"; styles[s]._element.rPr.rFonts.set(qn("w:eastAsia"), "Aptos Display"); styles[s].font.color.rgb=RGBColor(0,0,0)
 styles["Title"].font.size=Pt(25); styles["Heading 1"].font.size=Pt(16); styles["Heading 2"].font.size=Pt(12.5); styles["Heading 3"].font.size=Pt(11)
 
-p=doc.add_paragraph(style="Title"); p.alignment=WD_ALIGN_PARAGRAPH.CENTER; p.add_run("Sổ tay Tester cho AI Nutrition Coach")
+p=doc.add_paragraph(style="Title"); p.alignment=WD_ALIGN_PARAGRAPH.CENTER; p.add_run("Sổ tay Tester cho Eden Nutrition")
 p=doc.add_paragraph(); p.alignment=WD_ALIGN_PARAGRAPH.CENTER; r=p.add_run("Học đúng trọng tâm  •  Thiết kế test case  •  Tìm lỗi AI có thể hành động"); r.italic=True; r.font.size=Pt(12)
 doc.add_paragraph()
-para(doc,"Tài liệu này dành cho người chưa từng làm tester nhưng cần bắt đầu kiểm thử dự án AI Nutrition Coach ngay. Đích đến không phải học thuộc lý thuyết QA; đích đến là tự chạy được dự án, biết điều gì cần kiểm tra, ghi nhận lỗi có bằng chứng, và giúp đội phát triển sửa đúng chỗ.")
+para(doc,"Tài liệu này dành cho người chưa từng làm tester nhưng cần bắt đầu kiểm thử dự án Eden Nutrition ngay. Đích đến không phải học thuộc lý thuyết QA; đích đến là tự chạy được dự án, biết điều gì cần kiểm tra, ghi nhận lỗi có bằng chứng, và giúp đội phát triển sửa đúng chỗ.")
 heading(doc,"Kết luận cần nhớ",1)
 bullets(doc,["Đây là sản phẩm sức khỏe có AI, nên một câu trả lời nghe hợp lý chưa chắc đã đúng hoặc an toàn.","Kiểm thử theo chuỗi: hồ sơ người dùng → lọc kiến thức → LangGraph tạo công thức → guardrail → đánh giá dinh dưỡng → hiển thị giao diện.","Ưu tiên cao nhất: dị ứng, ghi chú sức khỏe, phạm vi BMI, dữ liệu thiếu/sai, và sự khác nhau giữa demo với live.","Không tự kết luận y khoa. Tester kiểm tra hệ thống có cảnh báo, từ chối hoặc chuyển sang review đúng như yêu cầu hay không."])
 heading(doc,"Phạm vi đã khảo sát",1)
@@ -202,6 +202,6 @@ para(doc,"4. Mã nguồn đã khảo sát: backend/app/main.py, agents/nutrition
 heading(doc,"Checklist trước khi gửi kết quả",2)
 bullets(doc,["Đã ghi environment, version/build, app mode, provider/model, DB/vector trạng thái.","Mọi Fail có expected vs actual và bằng chứng; P0 được nêu đầu báo cáo.","Không lộ API key, thông tin sức khỏe thật hoặc dữ liệu nhận diện cá nhân.","AI failures có input, output, retrieval source, số lần chạy và tần suất tái hiện.","Regression sheet phân biệt Pass / Fail / Blocked / Not run."])
 
-footer=sec.footer.paragraphs[0]; footer.alignment=WD_ALIGN_PARAGRAPH.CENTER; fr=footer.add_run("AI Nutrition Coach  |  Sổ tay Tester  |  Phiên bản 1.0"); fr.font.size=Pt(8); fr.font.color.rgb=RGBColor.from_string("666666")
+footer=sec.footer.paragraphs[0]; footer.alignment=WD_ALIGN_PARAGRAPH.CENTER; fr=footer.add_run("Eden Nutrition  |  Sổ tay Tester  |  Phiên bản 1.0"); fr.font.size=Pt(8); fr.font.color.rgb=RGBColor.from_string("666666")
 doc.save(OUT)
 print(OUT.resolve())

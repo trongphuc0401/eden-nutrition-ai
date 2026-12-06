@@ -39,7 +39,7 @@ export function ConsentGate({ open, version, onAccepted, onDecline }: {
         <p className="text-sm font-semibold text-action">Trước khi bắt đầu</p>
         <h2 id={titleId} className="mt-1 text-xl font-semibold text-strong">Đồng ý xử lý dữ liệu sức khỏe</h2>
         <p className="mt-2 text-sm leading-6 text-muted">
-          Để gợi ý sinh tố phù hợp, Fresh Citrus cần dùng hồ sơ sức khỏe của bạn — đây là dữ liệu cá nhân nhạy cảm. Vui lòng đọc và xác nhận.
+          Để gợi ý sinh tố phù hợp, Eden Nutrition cần dùng hồ sơ sức khỏe của bạn — đây là dữ liệu cá nhân nhạy cảm. Vui lòng đọc và xác nhận.
         </p>
       </header>
       <div className="max-h-[45dvh] overflow-y-auto bg-warm px-6 py-5 sm:px-8" tabIndex={0} aria-label="Nội dung chính sách quyền riêng tư">
@@ -50,7 +50,7 @@ export function ConsentGate({ open, version, onAccepted, onDecline }: {
           <input id={checkId} type="checkbox" className="mt-1 size-5 shrink-0 accent-[var(--color-action)]" checked={checked}
             onChange={(event) => { setChecked(event.target.checked); setError(null); }} data-autofocus />
           <label htmlFor={checkId} className="text-sm leading-6 text-ink">
-            Tôi đã đọc chính sách và đồng ý để Fresh Citrus xử lý dữ liệu sức khỏe của tôi cho mục đích gợi ý dinh dưỡng, kể cả gửi phần dữ liệu tối thiểu tới nhà cung cấp AI ở nước ngoài.
+            Tôi đã đọc chính sách và đồng ý để Eden Nutrition xử lý dữ liệu sức khỏe của tôi cho mục đích gợi ý dinh dưỡng, kể cả gửi phần dữ liệu tối thiểu tới nhà cung cấp AI ở nước ngoài.
           </label>
         </div>
         {error && <p role="alert" className="rounded-xl border border-coral-line bg-coral-soft px-3.5 py-2.5 text-sm font-medium text-coral-strong">{error}</p>}

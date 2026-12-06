@@ -4,7 +4,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    app_name: str = "AI Nutrition Coach API"
+    app_name: str = "Eden Nutrition API"
     app_env: str = "local"
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/ai_nutrition"
     cors_allow_origins: str = "http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173"
@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     report_recipe_max_repairs: int = 2
     report_job_active_timeout_seconds: int = 180
     report_job_persistence_enabled: bool = True
-    report_rate_limit_per_hour: int = 10
+    report_rate_limit_per_hour: int = 0  # 0 = no limit
     # inline: the web process runs report jobs in a thread (single instance, local dev).
     # external: web only queues jobs in Postgres; `python -m app.worker` runs them (any number of instances).
     report_worker_mode: str = "inline"
@@ -39,7 +39,7 @@ class Settings(BaseSettings):
     login_max_failures: int = 5  # per account inside the lockout window
     login_max_failures_per_ip: int = 20
     login_lockout_seconds: int = 900
-    chat_rate_limit_per_minute: int = 8
+    chat_rate_limit_per_minute: int = 0  # 0 = no limit
     chat_rate_limit_per_day: int = 200
     # local: PDFs on disk (PDF_OUTPUT_DIR). supabase: Supabase Storage bucket, downloaded through signed URLs.
     pdf_storage: str = "local"
@@ -47,7 +47,7 @@ class Settings(BaseSettings):
     supabase_service_role_key: str | None = None
     supabase_storage_bucket: str = "report-pdfs"
     pdf_signed_url_seconds: int = 300
-    privacy_policy_version: str = "2026-12-02"
+    privacy_policy_version: str = "2026-12-06"
     privacy_consent_required: bool = True  # health-data endpoints refuse users without current consent
     llm_http_timeout_seconds: float = 45.0
     langfuse_public_key: str | None = None

@@ -1,6 +1,6 @@
-# AI Nutrition Coach Backend
+# Eden Nutrition — Backend
 
-FastAPI backend for the AI Nutrition Coach project.
+FastAPI backend for Eden Nutrition: personalised smoothie recipes from seasonal Vietnamese fruit, nutrition checks against each user's reference ranges, and PDF reports.
 
 ## Setup
 

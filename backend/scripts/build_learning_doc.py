@@ -114,7 +114,7 @@ def add_title(doc: Document) -> None:
     subtitle = doc.add_paragraph()
     subtitle.alignment = WD_ALIGN_PARAGRAPH.CENTER
     run = subtitle.add_run(
-        "Dành cho người mới bắt đầu, bám sát dự án AI Nutrition Coach"
+        "Dành cho người mới bắt đầu, bám sát dự án Eden Nutrition"
     )
     run.font.size = Pt(12)
     run.font.color.rgb = RGBColor.from_string(DARK_BLUE)
@@ -227,7 +227,7 @@ def make_system_map(path: Path) -> None:
     title_font = get_font(42, True)
     box_font = get_font(25, True)
     small_font = get_font(20)
-    draw.text((70, 40), "Bản đồ tổng quan AI Nutrition Coach", font=title_font, fill="#0B2545")
+    draw.text((70, 40), "Bản đồ tổng quan Eden Nutrition", font=title_font, fill="#0B2545")
     boxes = [
         ((70, 170, 350, 330), "#E8EEF5", "Người dùng", "Nhập tuổi, cân nặng, dị ứng, sở thích"),
         ((430, 170, 710, 330), "#DFF3E3", "FastAPI", "Cửa vào backend: endpoint và response"),
@@ -441,7 +441,7 @@ def build_document() -> None:
         "Tab này trả lời câu hỏi: dự án này là gì, người dùng đi vào đâu, AI nằm ở đâu, data và rule có vai trò gì.",
     )
     doc.add_paragraph(
-        "Dự án AI Nutrition Coach backend tạo công thức smoothie cá nhân hóa cho người trưởng thành Việt Nam bị thừa cân/béo phì. Backend không chỉ hỏi AI rồi trả kết quả. Backend phải kiểm tra scope nghiên cứu, lọc dị ứng, lấy data trái cây, tạo công thức, đánh giá dinh dưỡng, và trả về decision."
+        "Dự án Eden Nutrition backend tạo công thức smoothie cá nhân hóa cho người trưởng thành Việt Nam bị thừa cân/béo phì. Backend không chỉ hỏi AI rồi trả kết quả. Backend phải kiểm tra scope nghiên cứu, lọc dị ứng, lấy data trái cây, tạo công thức, đánh giá dinh dưỡng, và trả về decision."
     )
     add_picture(doc, assets["request_flow"], "Hình 2. Đường đi của một request từ người dùng đến kết quả.")
     add_table(
@@ -679,7 +679,7 @@ D:\\Project\\AI\\.venv\\Scripts\\python.exe scripts\\test_p2_p3_smoke.py
 
     footer = doc.sections[0].footer.paragraphs[0]
     footer.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    footer.add_run("AI Nutrition Coach - Learning Guide").font.size = Pt(9)
+    footer.add_run("Eden Nutrition - Learning Guide").font.size = Pt(9)
 
     doc.save(OUTPUT_PATH)
 

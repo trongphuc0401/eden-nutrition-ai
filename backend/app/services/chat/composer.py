@@ -96,7 +96,7 @@ def compose(intent: Intent, message: str, profile: dict[str, Any], catalog: set[
     unknown = [term for term in intent.unmatched]
 
     if intent.kind == "greeting":
-        lines = ["Chào bạn! Mình là trợ lý dinh dưỡng của Fresh Citrus. Mình có thể:",
+        lines = ["Chào bạn! Mình là trợ lý của Eden Nutrition. Mình có thể:",
                  "- Tra dinh dưỡng trên 100 g của trái cây, rau và nguyên liệu sinh tố",
                  "- Lọc nguyên liệu theo tiêu chí (ít đường, giàu chất xơ, ít calo…)",
                  "- So sánh các nguyên liệu (năng lượng, chất xơ, đường…)",
@@ -255,7 +255,7 @@ def _seasonal_answer(intent: Intent, message: str, profile: dict[str, Any], cata
     if is_seasonal_query:
         lines.append(f"Hiện tại (tháng {month}, {scope}), hệ thống ghi nhận **{len(all_facts)} nguyên liệu đang vào mùa**:")
     else:
-        lines.append(f"Cơ sở dữ liệu Fresh Citrus hiện có **{len(all_facts)} nguyên liệu**:")
+        lines.append(f"Vườn dữ liệu Eden Nutrition hiện có **{len(all_facts)} nguyên liệu**:")
 
     if fruits:
         lines.append(f"- **Trái cây ({len(fruits)})**: {', '.join(f['name'] for f in fruits)}.")
@@ -380,7 +380,7 @@ def _suitability(all_facts: list[dict[str, Any]], check: dict[str, Any]) -> list
 
 # ---------------------------------------------------------------------- LLM rewrite (chat_mode=zai)
 SYSTEM_PROMPT = (
-    "Bạn là trợ lý dinh dưỡng của ứng dụng Fresh Citrus, trả lời bằng tiếng Việt, thân thiện, ngắn gọn, dễ đọc. "
+    "Bạn là trợ lý dinh dưỡng của Eden Nutrition (ứng dụng tạo công thức sinh tố từ trái cây Việt theo mùa), trả lời bằng tiếng Việt, thân thiện, ngắn gọn, dễ đọc. "
     "Chỉ dùng số liệu có trong FACTS; tuyệt đối không tự thêm, ước lượng hay làm tròn khác số liệu. "
     "Nếu FACTS thiếu dữ liệu, nói rõ là chưa có dữ liệu. Không chẩn đoán, không kê đơn, không hứa hẹn kết quả giảm cân. "
     "Giữ nguyên mọi cảnh báo dị ứng/an toàn và câu lưu ý trong DRAFT. Dùng gạch đầu dòng '- ' và **in đậm** khi cần. "

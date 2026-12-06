@@ -269,7 +269,7 @@ def _footer(c: Canvas, doc: NutritionReportDocument, page: int) -> None:
     c.line(LEFT, 30, RIGHT, 30)
     c.setFont(BODY_FONT, 6.8)
     c.setFillColor(SUBTLE)
-    c.drawString(LEFT, 19, "Fresh Citrus AI Wellness • Báo cáo dinh dưỡng có thể truy xuất nguồn")
+    c.drawString(LEFT, 19, "Eden Nutrition • Báo cáo dinh dưỡng có thể truy xuất nguồn")
     c.drawRightString(RIGHT, 19, f"Trang {page}/2")
 
 
@@ -825,9 +825,9 @@ def render_report_pdf(document: NutritionReportDocument, output_path: Path) -> P
     output_path.parent.mkdir(parents=True, exist_ok=True)
     canvas = Canvas(str(output_path), pagesize=A4, pageCompression=1)
     canvas.setTitle(document.title)
-    canvas.setAuthor("Fresh Citrus AI Wellness")
+    canvas.setAuthor("Eden Nutrition")
     canvas.setSubject(f"Báo cáo dinh dưỡng {document.report_id}")
-    canvas.setKeywords("dinh dưỡng, sinh tố, Fresh Citrus, LangGraph")
+    canvas.setKeywords("sinh tố, dinh dưỡng, trái cây Việt, Eden Nutrition")
     _page_one(canvas, document)
     canvas.showPage()
     _page_two(canvas, document)

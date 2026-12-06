@@ -1,7 +1,7 @@
 import type { SessionUser } from "@/lib/types";
 
 function initials(user: SessionUser | null) {
-  const source = user?.name || user?.email || "Fresh Citrus";
+  const source = user?.name || user?.email || "Eden Nutrition";
   return source.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("");
 }
 
