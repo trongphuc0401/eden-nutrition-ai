@@ -63,6 +63,8 @@ export default function Home() {
   const profileHydrated = useRef(false);
   const toastTimer = useRef<number | undefined>(undefined);
   const reportSectionRef = useRef<HTMLDivElement>(null);
+  const workspaceScrollRef = useRef<HTMLDivElement>(null);
+  const [showScrollDown, setShowScrollDown] = useState(false);
 
   const report = generation.report;
   const status = generation.phase;
@@ -156,6 +158,15 @@ export default function Home() {
       dispatchGeneration({ type: "RESOLVE", report: loadedReport });
     }).catch(() => openToast("Không tải được báo cáo của phiên chat này. Vui lòng thử lại.", "error"));
   }, [chat.threadReportId, openToast]);
+  const syncScrollDown = useCallback(() => {
+    const box = workspaceScrollRef.current;
+    if (!box) { setShowScrollDown(false); return; }
+    setShowScrollDown(box.scrollHeight - box.scrollTop - box.clientHeight > 140);
+  }, []);
+  useEffect(() => {
+    const id = window.requestAnimationFrame(syncScrollDown);
+    return () => window.cancelAnimationFrame(id);
+  }, [chat.messages.length, currentReport?.id, status, view, syncScrollDown]);
 
   const go = (next: View) => { setView(next); setMenuOpen(false); setContextOpen(false); };
   const resetGeneration = () => { dispatchGeneration({ type: "RESET" }); setSessionReports([]); setActiveReportId(null); };
@@ -286,15 +297,15 @@ export default function Home() {
 
   const workspace = (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-3 pt-3 pb-4 sm:px-6 sm:pt-6 lg:pr-0">
+      <div ref={workspaceScrollRef} onScroll={syncScrollDown} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-3 pt-3 pb-4 sm:px-6 sm:pt-6 lg:pr-0">
         {chat.messages.length === 0 && !currentReport && status === "idle"
-          ? <div className="flex min-h-full flex-col justify-center"><EmptyWorkspace selectIngredients={() => setShowPicker(true)} start={() => void begin()} outsideScope={!inScope(profile)} hasSelected={selected.length > 0} reportModel={reportModelChoice} /></div>
+          ? <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center"><EmptyWorkspace selectIngredients={() => setShowPicker(true)} start={() => void begin()} outsideScope={!inScope(profile)} hasSelected={selected.length > 0} reportModel={reportModelChoice} /></div>
           : <>
             {chat.messages.length > 0 && <ChatThread messages={chat.messages} onAction={handleChatAction} onRetry={(prompt, id) => void chat.retry(prompt, id)} onEditPrompt={(prompt) => setDraftPrompt({ text: prompt, key: Date.now() })} onCopy={copyText} busy={busy} />}
-            {status === "generating" && <div ref={reportSectionRef}><Processing current={generation.activeStep} hometown={profile.hometown} onStop={stopGeneration} /></div>}
-            {status === "awaiting_confirmation" && generation.pendingConfirmation && <div ref={reportSectionRef}><ConfirmationPanel pending={generation.pendingConfirmation} catalog={catalog} confirm={(ids) => void confirmSuggestions(ids)} cancel={() => void cancelConfirmation()} /></div>}
+            {status === "generating" && <div ref={reportSectionRef} className="mx-auto w-full max-w-3xl"><Processing current={generation.activeStep} hometown={profile.hometown} onStop={stopGeneration} /></div>}
+            {status === "awaiting_confirmation" && generation.pendingConfirmation && <div ref={reportSectionRef} className="mx-auto w-full max-w-3xl"><ConfirmationPanel pending={generation.pendingConfirmation} catalog={catalog} confirm={(ids) => void confirmSuggestions(ids)} cancel={() => void cancelConfirmation()} /></div>}
             {(status === "error" || status === "stopped" || status === "blocked") && (
-              <div className="rounded-card border border-coral-line bg-coral-soft p-5 sm:p-6">
+              <div className="mx-auto w-full max-w-3xl rounded-card border border-coral-line bg-coral-soft p-5 sm:p-6">
                 <h2 className="text-xl font-semibold text-strong">{status === "stopped" ? "Bạn đã dừng yêu cầu" : status === "blocked" ? "Chưa thể tạo công thức" : "Không thể tạo công thức"}</h2>
                 {generation.message && status !== "stopped" && <p className="mt-3 rounded-xl border border-coral-line bg-card p-3 text-sm font-semibold text-coral-strong" role="alert">{generation.message}</p>}
                 <p className="mt-2 text-muted">{status === "blocked" ? "Cập nhật hồ sơ sức khỏe nếu thông tin chưa đúng." : "Thông tin đã nhập vẫn được giữ. Bạn có thể thử lại hoặc chỉnh lựa chọn."}</p>
@@ -307,7 +318,7 @@ export default function Home() {
               </div>
             )}
             {currentReport && (
-              <div ref={reportSectionRef} className="space-y-3 pt-2">
+              <div ref={reportSectionRef} className="mx-auto w-full max-w-5xl space-y-3 pt-2">
                 {sessionReports.length > 1 && (
                   <div className="rounded-xl border border-peach bg-warm p-3">
                     <p className="mb-2 text-xs font-semibold text-action">Các công thức đã tạo trong phiên này ({sessionReports.length})</p>
@@ -326,9 +337,21 @@ export default function Home() {
           </>}
       </div>
       {status !== "generating" && status !== "awaiting_confirmation" && (
-        <div className="shrink-0 bg-card px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:pt-2 sm:pb-5 lg:pr-0">
-          <PromptBox key={draftPrompt?.key ?? 0} initialValue={draftPrompt?.text ?? ""} onSubmit={(text) => void chat.send(text)} busy={chat.streaming} onStop={chat.stop} showSuggestions={chat.messages.length === 0 && !currentReport}
-            model={{ list: chat.modelList, value: chat.model, onChange: chat.setModel }} />
+        <div className="relative shrink-0 bg-card px-3 pt-1.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] sm:px-6 sm:pt-2 sm:pb-5 lg:pr-0">
+          {showScrollDown && (
+            <button
+              type="button"
+              onClick={() => workspaceScrollRef.current?.scrollTo({ top: workspaceScrollRef.current.scrollHeight, behavior: "smooth" })}
+              aria-label="Cuộn xuống cuối"
+              className="absolute -top-11 left-1/2 z-20 grid size-9 -translate-x-1/2 place-items-center rounded-full border border-line bg-card text-strong shadow-card transition hover:border-peach hover:bg-orange-soft"
+            >
+              <Icon name="arrowDown" className="size-4" />
+            </button>
+          )}
+          <div className="mx-auto w-full max-w-3xl">
+            <PromptBox key={draftPrompt?.key ?? 0} initialValue={draftPrompt?.text ?? ""} onSubmit={(text) => void chat.send(text)} busy={chat.streaming} onStop={chat.stop} showSuggestions={chat.messages.length === 0 && !currentReport}
+              model={{ list: chat.modelList, value: chat.model, onChange: chat.setModel }} />
+          </div>
         </div>
       )}
     </section>

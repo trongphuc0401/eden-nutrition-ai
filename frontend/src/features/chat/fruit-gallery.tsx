@@ -17,10 +17,18 @@ export function FruitGallery({ gallery }: { gallery: ChatGallery }) {
   const label = single ? `Ảnh ${items[0].name}` : `Ảnh ${items.length} nguyên liệu trong câu trả lời`;
 
   if (single) {
+    const item = items[0];
+    const credit = [item.image?.author, item.image?.license].filter(Boolean).join(" · ");
     return (
-      <figure className="mb-3 w-full max-w-sm">
-        <GalleryPhoto item={items[0]} className="aspect-[4/3] w-full" />
-        <GalleryCaption item={items[0]} />
+      <figure className="mb-3 flex items-center gap-3.5 rounded-2xl border border-line bg-warm/70 p-2.5 sm:gap-4 sm:p-3">
+        <GalleryPhoto item={item} className="size-20 shrink-0 sm:size-24" />
+        <figcaption className="min-w-0 flex-1">
+          <span className="inline-block rounded-full bg-orange-soft px-2.5 py-0.5 text-xs font-semibold text-action">
+            {item.category === "fruit" ? "Trái cây" : "Nguyên liệu"}
+          </span>
+          <span className="mt-1 block truncate text-base font-semibold text-strong sm:text-lg">{item.name}</span>
+          {credit && <span className="mt-0.5 block truncate text-xs text-subtle" title={`Ảnh: ${credit}`}>Ảnh: {credit}</span>}
+        </figcaption>
       </figure>
     );
   }
@@ -30,7 +38,7 @@ export function FruitGallery({ gallery }: { gallery: ChatGallery }) {
       tabIndex={0} role="region" aria-label={label}>
       <ul className="flex snap-x snap-mandatory gap-3 px-1">
         {items.map((item) => (
-          <li key={item.ingredient_id} className="w-32 shrink-0 snap-start sm:w-36">
+          <li key={item.ingredient_id} className="w-28 shrink-0 snap-start sm:w-32">
             <figure>
               <GalleryPhoto item={item} className="aspect-square w-full" />
               <GalleryCaption item={item} />
@@ -45,7 +53,7 @@ export function FruitGallery({ gallery }: { gallery: ChatGallery }) {
 function GalleryPhoto({ item, className }: { item: GalleryItem; className: string }) {
   const url = item.image?.url ?? null;
   const [state, setState] = useState<"loading" | "loaded" | "failed">(url ? "loading" : "failed");
-  const frame = `relative overflow-hidden rounded-card border border-line ${className}`;
+  const frame = `relative overflow-hidden rounded-xl border border-line ${className}`;
 
   if (!url || state === "failed") {
     const tint = ingredientTint(item.ingredient_id, item.category, item.color_group);

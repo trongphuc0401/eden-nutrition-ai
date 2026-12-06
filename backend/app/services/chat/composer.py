@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any
 
 from app.config import settings
@@ -39,7 +40,22 @@ class Answer:
 def _fmt(value: float | None, unit: str) -> str:
     if value is None:
         return "chưa có dữ liệu"
-    return f"{round(value, 1):g} {unit}"
+    rounded = float(Decimal(str(value)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+    return f"{rounded:g} {unit}"
+
+
+def _summary_line(facts: dict[str, Any]) -> str:
+    p = facts["per_100g"]
+    highlights = [
+        f"**{_fmt(p[k], NUTRIENT_LABELS[k][1])}**" if k == "calories" else f"**{_fmt(p[k], NUTRIENT_LABELS[k][1])}** {label}"
+        for k, label in (("calories", ""), ("sugar", "đường"), ("fiber", "chất xơ"), ("protein", "protein"))
+        if p.get(k) is not None
+    ]
+    if not highlights:
+        return f"**{facts['name']}** (100 g): chưa có đủ số liệu dinh dưỡng chi tiết."
+    if len(highlights) == 1:
+        return f"**{facts['name']}** (100 g) cung cấp {highlights[0]}."
+    return f"**{facts['name']}** (100 g) cung cấp {', '.join(highlights[:-1])} và {highlights[-1]}."
 
 
 def _nutrient_line(facts: dict[str, Any]) -> str:
@@ -59,7 +75,8 @@ def _data_note(all_facts: list[dict[str, Any]]) -> str | None:
     review = [f"{f['name']} ({', '.join(f['needs_review'])})" for f in all_facts if f["needs_review"]]
     parts = []
     if unverified:
-        parts.append(f"Số liệu của {', '.join(unverified)} lấy từ {all_facts[0]['source']}, chưa được chuyên gia xác minh.")
+        source = str(all_facts[0]["source"]).rstrip(" .")
+        parts.append(f"Số liệu của {', '.join(unverified)} lấy từ {source}, chưa được chuyên gia xác minh.")
     if review:
         parts.append(f"Cần kiểm tra lại: {'; '.join(review)}.")
     return " ".join(parts) or None
@@ -153,7 +170,7 @@ def compose(intent: Intent, message: str, profile: dict[str, Any], catalog: set[
         verdict_lines = _suitability(all_facts, check)
         lines += verdict_lines + [""]
     for f in all_facts:
-        lines.append(f"**{f['name']}** (trên 100 g): {_nutrient_line(f)}")
+        lines.append(_summary_line(f))
         extra = [x for x in (_season_line(f), f"Lưu ý dị ứng: {', '.join(f['allergens'])}." if f["allergens"] else None) if x]
         if extra:
             lines.append(" ".join(extra))
