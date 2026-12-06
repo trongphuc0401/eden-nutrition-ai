@@ -105,9 +105,9 @@ export function ReportView({ report, hometown, onToggleSaved, onCopy }: { report
                     <ul className="mt-2 list-disc space-y-1.5 pl-5">{detail.warnings.map((item) => <li key={item}>{item}</li>)}</ul>
                   </section>
                 ) : report.warning && <div className="rounded-xl border border-yellow-line bg-yellow-soft p-4 text-sm leading-6 text-yellow-text"><strong className="block text-strong">Lưu ý</strong>{report.warning}</div>}
-                <Card title="Phân tích cho bạn"><p className="text-sm leading-6 text-muted">{report.reason}</p></Card>
               </div>
             </div>
+            {report.reason && <Card title="Phân tích cho bạn"><p className="text-sm leading-6 text-muted">{report.reason}</p></Card>}
             </div>
           ) : detail ? (
             <div className="space-y-5">
